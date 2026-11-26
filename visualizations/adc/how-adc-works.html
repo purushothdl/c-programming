@@ -1,0 +1,354 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How an ADC reads a voltage, interactive</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=EB+Garamond:wght@400;500&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/style.css">
+<style>
+[hidden] { display: none !important; }
+.svg-t { font: 400 10.5px "Inter", sans-serif; fill: var(--ink-2); }
+.svg-m { font: 500 10.5px "JetBrains Mono", monospace; fill: var(--ink); }
+.svg-s { font: 400 9.5px "JetBrains Mono", monospace; fill: var(--ink-3); }
+.svg-l { stroke: var(--ink-2); stroke-width: 1.3; fill: none; }
+.svg-box { stroke: var(--line); fill: var(--card-2); }
+.svg-hot { stroke: var(--ember); fill: none; stroke-width: 1.6; }
+.svg-ok { stroke: var(--ok); fill: none; stroke-width: 1.6; }
+.svg-grid { stroke: var(--line-2); fill: none; }
+.svg-dash { stroke: var(--ink-3); stroke-dasharray: 4 4; fill: none; }
+.svg-win-s { fill: color-mix(in srgb, var(--ember) 9%, transparent); }
+.svg-win-c { fill: color-mix(in srgb, var(--ok) 9%, transparent); }
+.svg-fill { fill: color-mix(in srgb, var(--ember) 30%, transparent); stroke: var(--ember); }
+.svg-cur { stroke: var(--ink); stroke-width: 1.2; }
+.phase { font: 500 11px "JetBrains Mono", monospace; padding: 3px 9px; border: 1px solid var(--ember); color: var(--ember); border-radius: 4px; }
+.phase.hold { border-color: var(--ok); color: var(--ok); }
+.phase.done { border-color: var(--line); color: var(--ink-2); }
+.labgrid { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.sar td { font-size: 11.5px; padding: 3px 6px; }
+.sar tr.future td { opacity: .25; }
+.sar tr.now td { background: color-mix(in srgb, var(--ember) 12%, transparent); }
+.sar td.yes { color: var(--ok); }
+.sar td.no { color: var(--ink-3); }
+.bitsrow { font: 500 15px "JetBrains Mono", monospace; letter-spacing: .08em; word-break: break-all; }
+.bitsrow .u { color: var(--ink-3); }
+.q h3 { font-weight: 500; }
+.q .a { color: var(--ink); }
+.q strong { font-weight: 500; color: var(--ink); }
+@media (max-width: 900px) { .labgrid { grid-template-columns: 1fr; } }
+</style>
+<script src="../shared/themes.js"></script>
+</head>
+<body>
+<nav>
+  <div class="wrap">
+    <a class="brand" href="../index.html">how-adc-works <span>ADC</span></a>
+    <a class="l" href="#questions">Your questions</a>
+    <a class="l" href="#sequence">Hand to number</a>
+    <a class="l" href="#lab">Lab</a>
+    <a class="l" href="#gotchas">Gotchas</a>
+    <button class="tg" id="theme"></button>
+  </div>
+</nav>
+
+<main class="wrap">
+<header class="hero">
+  <div>
+    <div class="eyebrow">RM0390 §13 · datasheet Table 74</div>
+    <h1 style="margin-top:14px">The pin carries a voltage, not bits. <em>The ADC makes the number.</em></h1>
+    <p class="serif">A sensor only sets a voltage on a wire. Inside the chip, a small capacitor copies that voltage, and then 12 yes/no questions turn it into a number from 0 to 4095.</p>
+    <div class="cta"><a class="btn dark" href="#sequence">Follow one reading →</a><a class="btn ghost" href="#lab">Open the lab</a></div>
+  </div>
+  <div class="spec">
+    <div><span>Resolution</span><b>12 bit, RES = 00</b></div>
+    <div><span>One step</span><b>3.3 V / 4096 = 0.806 mV</b></div>
+    <div><span>ADCCLK maximum</span><b>36 MHz</b></div>
+    <div><span>Ours</span><b>90 MHz / 4 = 22.5 MHz</b></div>
+    <div><span>Fastest 12-bit reading</span><b>15 cycles = 0.67 µs</b></div>
+  </div>
+</header>
+
+<div class="flow">
+  <div class="s"><i>YOU 1</i><b>Stick moves</b><span>wiper slides on a resistor track</span></div>
+  <div class="s"><i>WIRE 2</i><b>Voltage on PA0</b><span>0 to 3.3 V, continuous</span></div>
+  <div class="s hw"><i>HW 3</i><b>Sample</b><span>switch closes, capacitor charges</span></div>
+  <div class="s hw"><i>HW 4</i><b>Hold + convert</b><span>switch opens, 12 trials</span></div>
+  <div class="s hw"><i>HW 5</i><b>ADC_DR</b><span>the number, EOC flag</span></div>
+  <div class="s"><i>CODE 6</i><b>CPU or DMA</b><span>reads the number</span></div>
+</div>
+<div class="flow-key"><b>HW</b> = the ADC, no code running · the first two steps are plain electricity, no code anywhere</div>
+
+<section id="questions">
+  <div class="sh"><div class="eyebrow">00 · three guesses, checked</div><h2>Your questions first</h2></div>
+  <div class="three q">
+    <div class="card"><h3>"The sensor sends raw signals; are the 12 bits from the sensor?"</h3>
+      <p class="a" style="margin:0 0 6px"><strong>Half right, half not.</strong></p> The sensor sends a <strong>voltage</strong>, the same kind of thing a battery gives. It has no bits. The <strong>12 bits are made inside the ADC</strong>. 12 is how many yes/no questions the ADC asks.</div>
+    <div class="card"><h3>"Does the ADC clock decide when to sample?"</h3>
+      <p class="a" style="margin:0 0 6px"><strong>It decides how long, not when.</strong></p> A start event decides <i>when</i>: software (<code>SWSTART</code>), a timer, or continuous mode starting the next one at once. The ADC clock sets how long each phase lasts: sample for k cycles, convert for 12.</div>
+    <div class="card"><h3>"We charge the capacitor, then read it?"</h3>
+      <p class="a" style="margin:0 0 6px"><strong>Yes.</strong></p> The capacitor is a memory. After sampling, a switch cuts it off from the wire. Then the voltage cannot change while the ADC measures it, even if your stick moves.</div>
+  </div>
+</section>
+
+<section id="sequence">
+  <div class="sh"><div class="eyebrow">01 · who does what</div><h2>From your hand to ADC_DR</h2>
+    <p>Step through one reading. The three tabs are the clean case and two failures. Every number comes from the same model as the lab below.</p></div>
+  <div id="seq"></div>
+</section>
+
+<section id="lab">
+  <div class="sh"><div class="eyebrow">02 · sample, hold, convert</div><h2>The lab: change one thing</h2>
+    <p>Pick a stick position, then drag the time slider (or press play). Try 3 sampling cycles with a weak source to see a wrong answer.</p></div>
+  <div class="win"><div class="lab">
+    <div class="ctrls">
+      <label>stick position <input type="range" id="pos" min="0" max="100" value="70"> <span class="win-val" id="vin"></span></label>
+      <label>capacitor starts at <select id="vstart"><option value="0">0 V</option><option value="1">1.0 V</option><option value="3.3">3.3 V</option><option value="same">same as input</option></select></label>
+    </div>
+    <div class="ctrls">
+      <label>sampling time <select id="smp"></select></label>
+      <label>ADCCLK <span class="seg" id="div"></span></label>
+      <label>resolution <span class="seg" id="bits"></span></label>
+    </div>
+    <div class="ctrls">
+      <label>source resistance <input type="range" id="rain" min="0.1" max="50" step="0.1" value="2.5"> <span class="win-val" id="rainv"></span></label>
+      <span class="seg" id="rainp"></span>
+    </div>
+    <div class="ctrls">
+      <button class="btn sm dark" id="play">Play</button>
+      <label>time <input type="range" id="scrub" min="0" max="1000" value="1000" style="width:340px"></label>
+      <span class="phase" id="phase"></span>
+    </div>
+    <div class="labgrid">
+      <div style="display:grid;gap:10px;min-width:0">
+        <svg id="circuit" viewBox="0 0 600 124" role="img" aria-label="Source, resistors, switch, capacitor and comparator"></svg>
+        <svg id="plot" viewBox="0 0 600 196" role="img" aria-label="Capacitor voltage over time"></svg>
+        <div class="score" id="chips"></div>
+        <div class="verdict-line" id="verdict"></div>
+        <div class="warnbox" id="warn36"></div>
+      </div>
+      <div class="card">
+        <h3>Twelve trials <span id="sarcap"></span></h3>
+        <p class="note" style="margin-bottom:8px">Like weighing on a balance. Add the next weight (2048, 1024, … 1) to what you kept. Keep it if Vcap is at least the total. Each answer is one bit. A dot <b>·</b> is a bit not decided yet.</p>
+        <div class="bitsrow" id="bitsrow"></div>
+        <div style="overflow-x:auto"><table class="sar"><thead><tr><th>bit</th><th>kept + weight = trial</th><th>trial V</th><th>Vcap ≥ trial?</th><th>codes still possible</th></tr></thead><tbody id="sar"></tbody></table></div>
+      </div>
+    </div>
+  </div></div>
+</section>
+
+<section id="resolution">
+  <div class="sh"><div class="eyebrow">03 · what "12 bits" means</div><h2>Resolution is how many questions</h2>
+    <p>Fewer questions means a coarser number but a faster reading. The <code>RES</code> field in <code>ADC_CR1</code> picks it. Times use the 22.5 MHz ADCCLK.</p></div>
+  <div class="card"><table><thead><tr><th>RES</th><th>bits</th><th>levels</th><th>one step</th><th>fastest reading (3 + bits cycles)</th><th>at 22.5 MHz</th></tr></thead><tbody id="restab"></tbody></table></div>
+</section>
+
+<section id="gotchas">
+  <div class="sh"><div class="eyebrow">04 · easy to get wrong</div><h2>Gotchas</h2></div>
+  <div class="gl">
+    <div><b>The reset sampling time is only 3 cycles</b>The sample-time field resets to 000 = 3 cycles. With a 2.5 kΩ source that is too short (second tab). Set it.</div>
+    <div><b>A weak source needs a long sample</b>The datasheet allows up to 50 kΩ, but only with long sampling (RAIN formula, p.141). A big resistor in series with a sensor is a slow charger.</div>
+    <div><b>Never above 3.3 V</b>The input range is 0 to VREF+, and VREF+ is tied to VDDA. A joystick on 5 V gives 3.5 V at 70 % and saturates the number (third tab).</div>
+    <div><b>ADCCLK has a ceiling</b>36 MHz at VDDA 2.4 to 3.6 V (p.140). PCLK2 / 2 is 45 MHz on our clock tree. Use /4.</div>
+    <div><b>The number is not the voltage</b>code × 0.806 mV gives the voltage, only if VDDA really is 3.3 V. The ADC measures a fraction of VREF+.</div>
+    <div><b>The model is ideal</b>Real converters add offset and gain error. The datasheet allows about ±5 LSB at 30 MHz (Table 76).</div>
+  </div>
+</section>
+
+<footer>Sources: RM0390 §13 (p.349 features, p.355 clock, p.361 sampling time, p.363 conversion time and fast mode, p.364 DMA), p.379 <code>RES</code> codes, p.384 <code>SMPx</code> codes, p.390 <code>ADCPRE</code> · datasheet DS10693 Table 74 (p.140–141): fADC ≤ 36 MHz, RADC ≤ 6 kΩ, CADC ≤ 7 pF, RAIN ≤ 50 kΩ, conversion = sampling + n cycles; Table 76 (p.142) static accuracy · PCLK2 = 90 MHz from <code>lib/core/clock.c</code> (AHB /1, APB2 /2 at 180 MHz). Simplified: sampling is modelled as one RC charge from the starting voltage with the worst-case RADC = 6 kΩ and CADC = 7 pF; the converter is ideal (no offset, gain or noise) and takes one trial per ADCCLK cycle; the small charge-sharing dip when the switch closes is ignored. Joystick source resistance (2.5 kΩ, the centre of a 10 kΩ pot) is my assumption about the module, not read from it.</footer>
+</main>
+
+<script src="../shared/theme.js"></script>
+<script src="../shared/split.js"></script>
+<script src="../shared/seq.js"></script>
+<script>
+(function () {
+  'use strict';
+  /* ---------- the one model, used by the sequence and the lab ---------- */
+  var VREF = 3.3, R_ADC = 6000, C_ADC = 7e-12, PCLK2 = 90e6, FMAX = 36e6;
+  var SMP = [3, 15, 28, 56, 84, 112, 144, 480];          // SMPx[2:0] = 000..111, RM0390 p.384
+  var BITS = [{ n: 12, res: '00', min: 15 }, { n: 10, res: '01', min: 13 }, { n: 8, res: '10', min: 11 }, { n: 6, res: '11', min: 9 }];   // p.379, p.363
+  var DIVS = [2, 4, 6, 8];                                // ADCPRE = 00..11, p.390
+
+  function clamp(x, lo, hi) { return Math.max(lo, Math.min(hi, x)); }
+  function model(o) {
+    var f = PCLK2 / o.div, tau = (o.rain + R_ADC) * C_ADC, ts = o.k / f, n = o.bits, tc = n / f;
+    var vend = o.vin + (o.vstart - o.vin) * Math.exp(-ts / tau);
+    var levels = Math.pow(2, n), lsb = VREF / levels, top = levels - 1;
+    var ideal = clamp(Math.floor(o.vin / lsb), 0, top);
+    var code = clamp(Math.floor(vend / lsb), 0, top), c = 0, sar = [];
+    for (var i = n - 1; i >= 0; i--) {
+      var trial = c + Math.pow(2, i), keep = trial * lsb <= vend && trial <= top;
+      if (keep) c = trial;
+      sar.push({ bit: i, trial: trial, v: trial * lsb, keep: keep, code: c });
+    }
+    return { f: f, tau: tau, ts: ts, tc: tc, total: ts + tc, vend: vend, lsb: lsb, ideal: ideal, code: code, sar: sar,
+      errV: vend - o.vin, errLsb: (vend - o.vin) / lsb, n: n, k: o.k, vin: o.vin, over: f > FMAX };
+  }
+  function fv(v) { return v.toFixed(3) + ' V'; }
+  function fus(t) { return (t * 1e6).toFixed(2) + ' µs'; }
+  function fns(t) { return (t * 1e9).toFixed(1) + ' ns'; }
+
+  /* ---------- sequence ---------- */
+  function scen(id, tab, bug, p, supply, text) {
+    var vin = supply * p.pos / 100;
+    var m = model({ vin: vin, vstart: 0, k: p.k, div: 4, rain: p.rain, bits: 12 });
+    var settle = m.ts / m.tau;
+    var wrong = m.code !== m.ideal || vin > VREF;
+    var first = m.sar.slice(0, 3).map(function (s) { return 'bit ' + s.bit + ': ' + fv(s.v) + (s.keep ? ' ≤ ' : ' > ') + fv(m.vend) + (s.keep ? ' keep' : ' drop'); }).join(' · ');
+    var steps = [
+      { f: 'hand', t: 'pot', label: 'push right', title: 'Your hand moves the stick', desc: 'The wiper slides along a resistor track. Nothing is sent. Only a position changes.', set: { stick: p.pos + ' %' } },
+      { f: 'pot', t: 'pot', label: 'divider', title: 'The wiper sets a voltage', desc: p.pos + ' % of the way along a ' + fv(supply) + ' supply gives ' + fv(vin) + '. This is a level on a wire. There are no bits yet.', set: { 'V wiper': fv(vin) } },
+      { f: 'pot', t: 'sampler', label: 'voltage on PA0', title: 'The pin joins the ADC', desc: 'PA0 is in analog mode: its digital input buffer is off, and the pin only goes to the ADC input.', set: { 'V pin': fv(vin) } },
+      { f: 'sampler', t: 'sampler', label: 'start event', kind: 'irq', title: 'Something starts a reading', desc: 'SWSTART, a timer trigger, or continuous mode (CONT = 1) right after the last reading. The ADC clock does not choose this moment.', set: { switch: 'closing' } },
+      { f: 'sampler', t: 'sampler', label: p.k + ' cycles: charge', title: 'Sample: the capacitor charges', desc: p.k + ' ADCCLK cycles at 22.5 MHz is ' + fus(m.ts) + '. The time constant is ' + fns(m.tau) + ', so the capacitor gets ' + (100 * (1 - Math.exp(-settle))).toFixed(1) + ' % of the way (' + settle.toFixed(1) + ' time constants).', set: { switch: 'closed', 'V cap': fv(m.vend) }, kind: wrong && bug ? 'bad' : '' },
+      { f: 'sampler', t: 'sampler', label: 'switch opens', title: 'Hold: the voltage is frozen', desc: 'The capacitor is cut off from the wire. If you move the stick now, this reading does not change.', set: { switch: 'open (hold)' } },
+      { f: 'sampler', t: 'converter', label: 'V cap', title: 'The converter looks at the capacitor', desc: 'From here the ADC compares only the held voltage with trial voltages.', set: { phase: 'converting' } },
+      { f: 'converter', t: 'converter', label: '12 trials', title: 'Twelve yes/no trials', desc: 'One trial per cycle, biggest bit first. ' + first + ' … ' + fus(m.tc) + ' in total.', set: { trials: '12 / 12' } },
+      { f: 'converter', t: 'dr', label: 'code ' + m.code, kind: wrong ? 'bad' : 'good', title: 'The number lands in ADC_DR', desc: 'Code ' + m.code + ' = ' + (m.code ? m.code.toString(2).padStart(12, '0') : '000000000000') + '. The ideal answer for ' + fv(vin) + ' is ' + m.ideal + '. EOC sets.', set: { 'ADC_DR': m.code + ' = 0x' + m.code.toString(16).toUpperCase(), EOC: 1 } },
+      { f: 'dr', t: 'dr', label: 'read', title: 'Now there is a number', desc: 'The CPU reads ADC_DR, or DMA copies it to memory. In our program it is DMA.', set: { phase: 'done' }, verdict: wrong ? 'bad' : 'good', verdictText: text(m, vin) }
+    ];
+    return { id: id, tab: tab, bug: bug, init: { stick: '–', 'V wiper': '–', 'V pin': '–', switch: 'open', 'V cap': '0 V', phase: 'idle', trials: '–', 'ADC_DR': '–', EOC: 0 }, steps: steps };
+  }
+  Seq.mount(document.getElementById('seq'), {
+    key: 'adcSide', code: false,
+    lanes: [{ id: 'hand', t: 'Your hand', s: 'the stick' }, { id: 'pot', t: 'Joystick', s: 'potentiometer' }, { id: 'sampler', t: 'ADC sampler', s: 'switch + capacitor' }, { id: 'converter', t: 'ADC converter', s: '12 trials' }, { id: 'dr', t: 'ADC_DR', s: 'result register' }],
+    scenarios: [
+      scen('clean', 'clean.seq', false, { pos: 70, k: 56, rain: 2500 }, 3.3, function (m) { return 'Correct: ' + m.code + ' matches the ideal ' + m.ideal + '. Sampling lasted ' + (m.ts / m.tau).toFixed(0) + ' time constants, so the capacitor settled.'; }),
+      scen('short', 'sample too short', true, { pos: 70, k: 3, rain: 2500 }, 3.3, function (m) { return 'Wrong: ' + m.code + ' instead of ' + m.ideal + ' (' + Math.abs(m.errLsb).toFixed(0) + ' steps, ' + Math.abs(m.errV * 1000).toFixed(0) + ' mV low). 3 cycles is the reset value of the sample-time field.'; }),
+      scen('five', 'joystick on 5 V', true, { pos: 70, k: 56, rain: 2500 }, 5, function (m, vin) { return 'Wrong: ' + fv(vin) + ' is above VREF+ = 3.3 V, so the code saturates at ' + m.code + '. The top third of the stick all reads the same, and the pin is outside its allowed range.'; })
+    ]
+  });
+
+  /* ---------- lab ---------- */
+  var $ = function (id) { return document.getElementById(id); };
+  var st = { pos: 70, vstart: '0', smp: 3, div: 4, bits: 12, rainK: 2.5, t: 1, playing: false };
+  var reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  function seg(el, items, get, set) {
+    el.innerHTML = '';
+    items.forEach(function (it) {
+      var b = document.createElement('button'); b.textContent = it.label; b.setAttribute('aria-pressed', String(get() === it.value));
+      b.onclick = function () { set(it.value); Array.prototype.forEach.call(el.children, function (c, i) { c.setAttribute('aria-pressed', String(items[i].value === get())); }); render(); };
+      el.appendChild(b);
+    });
+  }
+  SMP.forEach(function (k, i) { var o = document.createElement('option'); o.value = i; o.textContent = ('000' + i.toString(2)).slice(-3) + ' · ' + k + ' cycles'; $('smp').appendChild(o); });
+  $('smp').value = st.smp;
+  seg($('div'), DIVS.map(function (d) { return { label: '/' + d + ' · ' + (PCLK2 / d / 1e6) + ' MHz', value: d }; }), function () { return st.div; }, function (v) { st.div = v; });
+  seg($('bits'), BITS.map(function (b) { return { label: b.n + ' bit', value: b.n }; }), function () { return st.bits; }, function (v) { st.bits = v; });
+  seg($('rainp'), [{ label: '0.5 k', value: 0.5 }, { label: '2.5 k joystick', value: 2.5 }, { label: '10 k', value: 10 }, { label: '50 k (datasheet max)', value: 50 }], function () { return st.rainK; }, function (v) { st.rainK = v; $('rain').value = v; });
+
+  function params() {
+    var vin = VREF * st.pos / 100;
+    return { vin: vin, vstart: st.vstart === 'same' ? vin : parseFloat(st.vstart), k: SMP[st.smp], div: st.div, rain: st.rainK * 1000, bits: st.bits };
+  }
+  var X0 = 44, X1 = 588, Y0 = 14, Y1 = 150;
+  function sx(t, m) { return X0 + (X1 - X0) * t / m.total; }
+  function sy(v) { return Y1 - (Y1 - Y0) * v / VREF; }
+
+  function drawCircuit(m, p, tt) {
+    var sampling = tt <= m.ts, vc = sampling ? p.vstart + (m.vin - p.vstart) * (1 - Math.exp(-tt / m.tau)) : m.vend;
+    var steps = tt <= m.ts ? 0 : Math.min(m.n, Math.floor((tt - m.ts) * m.f + 1e-9));
+    var trial = steps > 0 ? m.sar[Math.min(steps, m.n) - 1].v : 0;
+    var fill = 72 * clamp(vc / VREF, 0, 1);
+    var blade = sampling ? '<line class="svg-hot" x1="318" y1="62" x2="352" y2="62"/>' : '<line class="svg-ok" x1="318" y1="62" x2="346" y2="40"/>';
+    $('circuit').innerHTML =
+      '<rect class="svg-box" x="8" y="38" width="86" height="48" rx="4"/><text class="svg-t" x="51" y="56" text-anchor="middle">wiper</text><text class="svg-m" x="51" y="74" text-anchor="middle">' + fv(m.vin) + '</text>' +
+      '<line class="svg-l" x1="94" y1="62" x2="116" y2="62"/><rect class="svg-box" x="116" y="53" width="64" height="18" rx="2"/><text class="svg-s" x="148" y="66" text-anchor="middle">' + (st.rainK) + ' kΩ</text><text class="svg-t" x="148" y="46" text-anchor="middle">R source</text>' +
+      '<line class="svg-l" x1="180" y1="62" x2="206" y2="62"/><circle class="svg-fill" cx="206" cy="62" r="3"/><text class="svg-t" x="206" y="84" text-anchor="middle">PA0 pin</text>' +
+      '<line class="svg-l" x1="209" y1="62" x2="236" y2="62"/><rect class="svg-box" x="236" y="53" width="64" height="18" rx="2"/><text class="svg-s" x="268" y="66" text-anchor="middle">6 kΩ</text><text class="svg-t" x="268" y="46" text-anchor="middle">R inside ADC</text>' +
+      '<line class="svg-l" x1="300" y1="62" x2="318" y2="62"/>' + blade + '<text class="svg-t" x="335" y="84" text-anchor="middle">switch</text>' +
+      '<line class="svg-l" x1="352" y1="62" x2="400" y2="62"/><line class="svg-l" x1="400" y1="62" x2="400" y2="52"/>' +
+      '<rect class="svg-box" x="385" y="20" width="30" height="72" rx="2"/><rect class="svg-fill" x="385" y="' + (92 - fill) + '" width="30" height="' + fill + '"/>' +
+      '<text class="svg-t" x="400" y="108" text-anchor="middle">capacitor 7 pF</text><text class="svg-m" x="400" y="120" text-anchor="middle">' + fv(vc) + '</text>' +
+      '<line class="svg-l" x1="415" y1="62" x2="462" y2="62"/><polygon class="svg-box" points="462,44 462,80 506,62"/><text class="svg-t" x="478" y="66" text-anchor="middle">?</text>' +
+      '<text class="svg-s" x="484" y="36" text-anchor="middle">trial ' + (steps ? fv(trial) : '–') + '</text><line class="svg-dash" x1="484" y1="40" x2="484" y2="52"/>' +
+      '<line class="svg-l" x1="506" y1="62" x2="528" y2="62"/><rect class="svg-box" x="528" y="38" width="64" height="48" rx="4"/><text class="svg-t" x="560" y="56" text-anchor="middle">code</text><text class="svg-m" x="560" y="74" text-anchor="middle">' + (tt >= m.total - 1e-12 ? m.code : steps ? m.sar[steps - 1].code + '…' : '–') + '</text>';
+    return { steps: steps, sampling: sampling, vc: vc };
+  }
+  function drawPlot(m, p, tt) {
+    var s = '', i, pts = [];
+    s += '<rect class="svg-win-s" x="' + X0 + '" y="' + Y0 + '" width="' + (sx(m.ts, m) - X0) + '" height="' + (Y1 - Y0) + '"/>';
+    s += '<rect class="svg-win-c" x="' + sx(m.ts, m) + '" y="' + Y0 + '" width="' + (X1 - sx(m.ts, m)) + '" height="' + (Y1 - Y0) + '"/>';
+    [0, 1.65, 3.3].forEach(function (v) { s += '<line class="svg-grid" x1="' + X0 + '" y1="' + sy(v) + '" x2="' + X1 + '" y2="' + sy(v) + '"/><text class="svg-s" x="' + (X0 - 6) + '" y="' + (sy(v) + 3) + '" text-anchor="end">' + v + ' V</text>'; });
+    s += '<line class="svg-dash" x1="' + X0 + '" y1="' + sy(clamp(m.vin, 0, VREF)) + '" x2="' + X1 + '" y2="' + sy(clamp(m.vin, 0, VREF)) + '"/><text class="svg-s" x="' + (X1 - 4) + '" y="' + (sy(clamp(m.vin, 0, VREF)) - 4) + '" text-anchor="end">input ' + fv(m.vin) + '</text>';
+    // capacitor curve, drawn up to the cursor
+    for (i = 0; i <= 80; i++) {
+      var t = Math.min(m.ts, tt) * i / 80;
+      pts.push(sx(t, m).toFixed(1) + ',' + sy(p.vstart + (m.vin - p.vstart) * (1 - Math.exp(-t / m.tau))).toFixed(1));
+    }
+    s += '<polyline class="svg-hot" points="' + pts.join(' ') + '"/>';
+    if (tt > m.ts) s += '<line class="svg-ok" x1="' + sx(m.ts, m) + '" y1="' + sy(m.vend) + '" x2="' + sx(Math.min(tt, m.total), m) + '" y2="' + sy(m.vend) + '"/>';
+    // trial voltages, one per cycle
+    var done = tt <= m.ts ? 0 : Math.min(m.n, Math.floor((tt - m.ts) * m.f + 1e-9));
+    for (i = 0; i < done; i++) {
+      var xa = sx(m.ts + i / m.f, m), xb = sx(m.ts + (i + 1) / m.f, m);
+      s += '<line class="svg-cur" style="stroke:var(--ember)" x1="' + xa + '" y1="' + sy(clamp(m.sar[i].v, 0, VREF)) + '" x2="' + xb + '" y2="' + sy(clamp(m.sar[i].v, 0, VREF)) + '"/>';
+    }
+    s += '<line class="svg-cur" x1="' + sx(tt, m) + '" y1="' + Y0 + '" x2="' + sx(tt, m) + '" y2="' + Y1 + '"/>';
+    s += '<text class="svg-t" x="' + (X0 + 4) + '" y="' + (Y1 + 16) + '">sample · ' + m.k + ' cycles · ' + fus(m.ts) + '</text>';
+    s += '<text class="svg-t" x="' + (X1) + '" y="' + (Y1 + 16) + '" text-anchor="end">hold + convert · ' + m.n + ' cycles · ' + fus(m.tc) + '</text>';
+    s += '<text class="svg-s" x="' + X0 + '" y="' + (Y1 + 30) + '">0</text><text class="svg-s" x="' + X1 + '" y="' + (Y1 + 30) + '" text-anchor="end">' + fus(m.total) + '</text>';
+    $('plot').innerHTML = s;
+  }
+  function render() {
+    var p = params(), m = model(p), tt = st.t * m.total;
+    $('vin').innerHTML = fv(m.vin).replace(' V', '<small>V</small>');
+    $('rainv').innerHTML = st.rainK + '<small>kΩ</small>';
+    var c = drawCircuit(m, p, tt); drawPlot(m, p, tt);
+    var ph = $('phase');
+    if (st.t >= 0.9999) { ph.textContent = 'DONE · EOC = 1'; ph.className = 'phase done'; }
+    else if (c.sampling) { ph.textContent = 'SAMPLING · switch closed'; ph.className = 'phase'; }
+    else { ph.textContent = 'HOLD · trial ' + Math.min(m.n, c.steps + 1) + ' of ' + m.n; ph.className = 'phase hold'; }
+    var rows = '', bitsHtml = '';
+    m.sar.forEach(function (r, i) {
+      var cls = i < c.steps ? '' : i === c.steps && st.t < 0.9999 ? 'now' : 'future';
+      var weight = Math.pow(2, r.bit), kept = r.code - (r.keep ? weight : 0);
+      rows += '<tr class="' + cls + '"><td>' + r.bit + '</td><td>' + kept + ' + ' + weight + ' = ' + r.trial + '</td><td>' + r.v.toFixed(3) + '</td><td class="' + (r.keep ? 'yes' : 'no') + '">' + (r.keep ? 'yes → 1' : 'no → 0') + '</td><td>' + r.code + '..' + (r.code + weight - 1) + '</td></tr>';
+      bitsHtml += i < c.steps ? (r.keep ? '1' : '0') : '<span class="u">·</span>';
+    });
+    $('sar').innerHTML = rows; $('bitsrow').innerHTML = bitsHtml;
+    $('sarcap').textContent = m.n + ' bits';
+    var chips = [['sample ' + fus(m.ts), ''], ['convert ' + fus(m.tc), ''], ['total ' + fus(m.total), ''], ['τ = ' + fns(m.tau) + ' · sample = ' + (m.ts / m.tau).toFixed(1) + 'τ', m.ts / m.tau < 5 ? 'warn' : 'ok'], ['ADCCLK ' + (m.f / 1e6).toFixed(1) + ' MHz', m.over ? 'bad' : '']];
+    $('chips').innerHTML = chips.map(function (x) { return '<span class="chip ' + x[1] + '">' + x[0] + '</span>'; }).join('');
+    var ok = m.code === m.ideal;
+    var v = $('verdict');
+    v.className = 'verdict-line ' + (ok ? 'ok' : 'bad');
+    v.innerHTML = ok ? '<b>Code ' + m.code + '</b>, the ideal answer for ' + fv(m.vin) + '. The capacitor ended at ' + fv(m.vend) + ' (' + (m.errV * 1000).toFixed(2) + ' mV from the input).'
+      : '<b>Code ' + m.code + ' instead of ' + m.ideal + '.</b> The capacitor ended at ' + fv(m.vend) + ', which is ' + Math.abs(m.errV * 1000).toFixed(0) + ' mV ' + (m.errV < 0 ? 'below' : 'above') + ' the input (' + Math.abs(m.errLsb).toFixed(0) + ' steps). It did not have time to settle. Sample longer, or use a stronger source.';
+    var w = $('warn36'); w.className = 'warnbox' + (m.over ? ' show' : '');
+    w.textContent = m.over ? 'ADCCLK ' + (m.f / 1e6) + ' MHz is above the 36 MHz maximum (datasheet Table 74). The real ADC is not guaranteed to work. The model still draws it.' : '';
+    $('scrub').value = Math.round(st.t * 1000);
+  }
+  $('pos').oninput = function () { st.pos = +this.value; render(); };
+  $('vstart').onchange = function () { st.vstart = this.value; render(); };
+  $('smp').onchange = function () { st.smp = +this.value; render(); };
+  $('rain').oninput = function () { st.rainK = +this.value; Array.prototype.forEach.call($('rainp').children, function (b) { b.setAttribute('aria-pressed', 'false'); }); render(); };
+  $('scrub').oninput = function () { st.playing = false; $('play').textContent = 'Play'; st.t = this.value / 1000; render(); };
+  $('play').onclick = function () {
+    if (reduce) { st.t = 1; render(); return; }
+    if (st.playing) { st.playing = false; this.textContent = 'Play'; return; }
+    st.playing = true; this.textContent = 'Pause'; if (st.t >= 1) st.t = 0;
+    var last = null, self = this;
+    (function tick(now) {
+      if (!st.playing) return;
+      if (last !== null) st.t = Math.min(1, st.t + (now - last) / 7000);
+      last = now; render();
+      if (st.t >= 1) { st.playing = false; self.textContent = 'Play'; return; }
+      requestAnimationFrame(tick);
+    })(performance.now());
+  };
+  render();
+  window.ADC = { model: model, state: st, render: render };
+
+  /* ---------- resolution table ---------- */
+  $('restab').innerHTML = BITS.map(function (b) {
+    var lsb = VREF / Math.pow(2, b.n), f = PCLK2 / 4;
+    return '<tr><td>' + b.res + '</td><td>' + b.n + '</td><td>' + Math.pow(2, b.n) + '</td><td>' + (lsb * 1000).toFixed(3) + ' mV</td><td>' + b.min + ' cycles</td><td>' + (b.min / f * 1e6).toFixed(2) + ' µs</td></tr>';
+  }).join('');
+})();
+</script>
+</body>
+</html>

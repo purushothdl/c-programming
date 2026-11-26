@@ -1,3 +1,4 @@
+#include "stm32f4xx.h"
 #include "cli.h"
 #include "fmt.h"
 #include "uart.h"
@@ -152,4 +153,37 @@ void cli_feed(char c)
             uart_putc(c);
         }
     }
+}
+
+/* Interrupts are off between the "anything received?" check and WFI, or a byte
+   arriving in between would leave the CPU asleep with work waiting. WFI still
+   wakes on a pending interrupt; it runs once they are enabled again. */
+void cli_run(const cli_cmd_t *cmds, uint32_t count)
+{
+    cli_start(cmds, count);
+
+    for (;;) {
+        __disable_irq();
+        if (uart_rx_empty()) {
+            __WFI();
+            __enable_irq();
+            continue;
+        }
+        __enable_irq();
+
+        cli_feed((char)uart_rx_pop());
+    }
+}
+
+void cli_print_num(const char *label, uint32_t value)
+{
+    uart_puts(label);
+    print_dec32(uart_putc, value);
+}
+
+void cli_print_reg(const char *name, uint32_t value)
+{
+    uart_puts(name);
+    print_hex32(uart_putc, value);
+    uart_puts("\r\n");
 }

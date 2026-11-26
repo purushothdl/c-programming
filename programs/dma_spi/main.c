@@ -1,7 +1,9 @@
 #include "stm32f4xx.h"
 #include "clock.h"
 #include "cli.h"
+#include "cycles.h"
 #include "delay.h"
+#include "dma.h"
 #include "fmt.h"
 #include "spi.h"
 #include "uart.h"
@@ -45,7 +47,6 @@
 #define BUF_BYTES       256u
 #define DIGIT_MS        500u
 #define POLL_LIMIT      5000000u            /* bounds a stuck wait: far above any run here */
-#define TIMER_RELOAD    0x00FFFFFFu         /* SysTick is 24 bits */
 #define RX_FILL         0xEEu               /* marks a receive byte the DMA never wrote */
 
 #define SPI1_CHANNEL    (DMA_SxCR_CHSEL_0 | DMA_SxCR_CHSEL_1)       /* channel 3 */
@@ -75,30 +76,7 @@ static uint8_t g_rx[BUF_BYTES];
 static int g_rx_used;                       /* the run in progress also receives by DMA */
 static int g_ovr;                           /* OVR was set at the end of the last run */
 
-/* ---------- timer ---------- */
-
-static void timer_init(void)
-{
-    SysTick->LOAD = TIMER_RELOAD;
-    SysTick->VAL = 0u;
-    SysTick->CTRL = SysTick_CTRL_CLKSOURCE_Msk | SysTick_CTRL_ENABLE_Msk;
-}
-
-static uint32_t since(uint32_t t0)
-{
-    return (t0 - SysTick->VAL) & TIMER_RELOAD;  /* counts down, so t0 is the larger value */
-}
-
 /* ---------- DMA on SPI1 ---------- */
-
-/* Configuration bits are write-protected while EN = 1 (RM0390 p.227): stop the
-   stream and wait until EN reads 0. */
-static void stream_stop(DMA_Stream_TypeDef *s)
-{
-    s->CR &= ~DMA_SxCR_EN;
-    while ((s->CR & DMA_SxCR_EN) != 0u) {
-    }
-}
 
 /* Starts sending n bytes of tx. If rx is not NULL the n bytes shifted in are
    stored there. Returns at once; the caller waits with dma_end(). */
@@ -111,8 +89,8 @@ static void dma_begin(const uint8_t *tx, uint8_t *rx, uint32_t n)
     }
     SPI1->CR1 &= ~SPI_CR1_SPE;              /* SPE goes last (p.840) */
 
-    stream_stop(txs);
-    stream_stop(rxs);
+    dma_stream_stop(txs);
+    dma_stream_stop(rxs);
     DMA2->LIFCR = TX_FLAGS | RX_FLAGS;      /* flags of the last run would end the wait at once */
 
     txs->PAR = (uint32_t)&SPI1->DR;
@@ -232,12 +210,6 @@ static const char *verdict(int rc)
     }
 }
 
-static void print_num(const char *label, uint32_t value)
-{
-    uart_puts(label);
-    print_dec32(uart_putc, value);
-}
-
 /* ---------- commands: the 595 ---------- */
 
 static void cmd_show(char *args[])
@@ -297,9 +269,9 @@ static void cmd_busy(char *args[])
         g_tx[i] = (uint8_t)(i * 37u + 11u);
     }
 
-    timer_init();                           /* delay_ms() switches SysTick off, so restart it */
+    cycles_start();                         /* delay_ms() switches SysTick off */
     volatile uint32_t spins = 0u;
-    uint32_t t0 = SysTick->VAL;
+    uint32_t t0 = cycles_now();
     spi_cs_low();
     dma_begin(g_tx, 0, n);
     while (!dma_done()) {
@@ -307,26 +279,26 @@ static void cmd_busy(char *args[])
     }
     int rc = dma_end();
     spi_cs_high();
-    uint32_t dma_cycles = since(t0);
+    uint32_t dma_cycles = cycles_since(t0);
     uint32_t work = spins;
 
-    t0 = SysTick->VAL;
+    t0 = cycles_now();
     spi_cs_low();
     for (uint32_t i = 0u; i < n; i++) {
         (void)spi_xfer(g_tx[i]);
     }
     spi_cs_high();
-    uint32_t poll_cycles = since(t0);
+    uint32_t poll_cycles = cycles_since(t0);
 
     uint32_t sck = spi_sck_hz(SR_BR);
-    print_num("n = ", n);
-    print_num(" bytes at SCK ", sck);
-    print_num(" Hz: on the wire ", n * 8u * 1000000u / sck);
-    print_num(" us\r\n  DMA:     ", dma_cycles);
+    cli_print_num("n = ", n);
+    cli_print_num(" bytes at SCK ", sck);
+    cli_print_num(" Hz: on the wire ", n * 8u * 1000000u / sck);
+    cli_print_num(" us\r\n  DMA:     ", dma_cycles);
     uart_puts(" cycles (");
     uart_puts(verdict(rc));
-    print_num("), the CPU counted ", work);
-    print_num(" loop turns meanwhile\r\n  polling: ", poll_cycles);
+    cli_print_num("), the CPU counted ", work);
+    cli_print_num(" loop turns meanwhile\r\n  polling: ", poll_cycles);
     uart_puts(" cycles, the CPU did nothing else\r\n");
 }
 
@@ -345,15 +317,15 @@ static void run_check(char *args[], uint32_t lag, const char *usage)
     int rc = exchange(br);
     uint32_t bad = count_mismatches(lag, &first);
 
-    print_num("SCK ", spi_sck_hz(br));
+    cli_print_num("SCK ", spi_sck_hz(br));
     uart_puts(" Hz, 256 bytes: ");
     uart_puts(verdict(rc));
-    print_num(", ", bad);
+    cli_print_num(", ", bad);
     uart_puts(" mismatches, OVR ");
     uart_puts(g_ovr ? "set" : "clear");
     uart_puts("\r\n");
     if (bad != 0u) {
-        print_num("  first at ", first);
+        cli_print_num("  first at ", first);
         uart_puts(": sent ");
         print_hex8(uart_putc, g_tx[first]);
         uart_puts(", got ");
@@ -374,23 +346,16 @@ static void cmd_chain(char *args[])
 
 /* ---------- command: registers ---------- */
 
-static void print_reg(const char *name, uint32_t value)
-{
-    uart_puts(name);
-    print_hex32(uart_putc, value);
-    uart_puts("\r\n");
-}
-
 static void cmd_regs(char *args[])
 {
     (void)args;
-    print_reg("S3CR     ", DMA2_Stream3->CR);
-    print_reg("S3NDTR   ", DMA2_Stream3->NDTR);
-    print_reg("S0CR     ", DMA2_Stream0->CR);
-    print_reg("S0NDTR   ", DMA2_Stream0->NDTR);
-    print_reg("LISR     ", DMA2->LISR);
-    print_reg("SPI1 CR2 ", SPI1->CR2);
-    print_reg("SPI1 SR  ", SPI1->SR);
+    cli_print_reg("S3CR     ", DMA2_Stream3->CR);
+    cli_print_reg("S3NDTR   ", DMA2_Stream3->NDTR);
+    cli_print_reg("S0CR     ", DMA2_Stream0->CR);
+    cli_print_reg("S0NDTR   ", DMA2_Stream0->NDTR);
+    cli_print_reg("LISR     ", DMA2->LISR);
+    cli_print_reg("SPI1 CR2 ", SPI1->CR2);
+    cli_print_reg("SPI1 SR  ", SPI1->SR);
 }
 
 static const cli_cmd_t g_commands[] = {
@@ -414,17 +379,5 @@ int main(void)
     g_tx[0] = 0u;
     (void)send_dma(g_tx, 1u);               /* blank display */
 
-    cli_start(g_commands, sizeof g_commands / sizeof g_commands[0]);
-
-    for (;;) {
-        __disable_irq();
-        if (uart_rx_empty()) {
-            __WFI();
-            __enable_irq();
-            continue;
-        }
-        __enable_irq();
-
-        cli_feed((char)uart_rx_pop());
-    }
+    cli_run(g_commands, sizeof g_commands / sizeof g_commands[0]);
 }

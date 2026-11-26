@@ -1,0 +1,392 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ADC1 + DMA on the joystick, interactive</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=EB+Garamond:wght@400;500&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/style.css">
+<style>
+[hidden] { display: none !important; }
+.svg-t { font: 400 10.5px "Inter", sans-serif; fill: var(--ink-2); }
+.svg-m { font: 500 10.5px "JetBrains Mono", monospace; fill: var(--ink); }
+.svg-s { font: 400 9.5px "JetBrains Mono", monospace; fill: var(--ink-3); }
+.svg-box { stroke: var(--line); fill: var(--card-2); }
+.svg-w { stroke: var(--ink-2); stroke-width: 1.4; fill: none; }
+.svg-hot { stroke: var(--ember); stroke-width: 1.6; fill: none; }
+.svg-bad { stroke: var(--bad); stroke-width: 1.6; fill: none; stroke-dasharray: 5 3; }
+.svg-dot { fill: var(--ember); }
+.regpick { margin-bottom: 10px; }
+.field { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 5px 0; border-top: 1px solid var(--line-2); font-size: 12.5px; }
+.field:first-of-type { border-top: 0; }
+.field .fn { font: 500 12px "JetBrains Mono", monospace; color: var(--ink); }
+.field .fn small { font: 400 10.5px "JetBrains Mono", monospace; color: var(--ink-3); margin-left: 6px; }
+.field input[type=number] { width: 64px; }
+.field select { max-width: 230px; }
+.chk { width: 18px; height: 18px; accent-color: var(--ember); }
+.regtab td { font-size: 12px; }
+.regtab tr.sel td { background: color-mix(in srgb, var(--ember) 9%, transparent); }
+.regtab tr { cursor: pointer; }
+.regtab td.dif { color: var(--warn); }
+.warns { display: grid; gap: 6px; margin-top: 10px; }
+.warns .warnbox { display: block; margin: 0; }
+.warns .warnbox.info { border-color: var(--line); color: var(--ink-2); }
+.warns .warnbox.good { border-color: var(--ok); color: var(--ok); }
+.ring { display: grid; gap: 4px; margin: 6px 0 2px; }
+.cell { border: 1px solid var(--line); border-radius: 4px; background: var(--card); padding: 5px 2px 4px; text-align: center; font: 500 12px "JetBrains Mono", monospace; min-width: 0; }
+.cell small { display: block; font: 400 9.5px "JetBrains Mono", monospace; color: var(--ink-3); }
+.cell.x { background: color-mix(in srgb, var(--ember) 14%, var(--card)); border-color: color-mix(in srgb, var(--ember) 50%, transparent); }
+.cell.y { background: color-mix(in srgb, var(--ok) 14%, var(--card)); border-color: color-mix(in srgb, var(--ok) 50%, transparent); }
+.cell.empty { color: var(--ink-3); }
+.cell.w { box-shadow: 0 0 0 2px var(--ember); }
+.ptr { font: 400 10px "JetBrains Mono", monospace; color: var(--ember); text-align: center; min-height: 14px; }
+.half { font: 400 10.5px "JetBrains Mono", monospace; color: var(--ink-3); text-align: center; border-top: 2px solid var(--line); padding-top: 3px; }
+.half.safe { color: var(--ok); border-color: var(--ok); }
+.half.busy { color: var(--ember); border-color: var(--ember); }
+.lamps { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; }
+.lamp { display: flex; align-items: center; gap: 6px; font: 400 12px "JetBrains Mono", monospace; color: var(--ink-3); }
+.lamp i { width: 11px; height: 11px; border-radius: 50%; border: 1px solid var(--line); background: var(--card); }
+.lamp.on { color: var(--ink); }
+.lamp.on i { background: var(--ember); border-color: var(--ember); }
+.lamp.bad.on i { background: var(--bad); border-color: var(--bad); }
+.tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.tile { border: 1px solid var(--line-2); border-radius: 4px; background: var(--card-2); padding: 7px 9px; min-width: 0; }
+.tile b { display: block; font: 500 10px "Inter", sans-serif; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); margin-bottom: 3px; }
+.tile .v { font: 500 13px "JetBrains Mono", monospace; }
+.tile .v small { display: block; font: 400 10.5px "Inter", sans-serif; color: var(--ink-3); }
+.togs { display: flex; flex-wrap: wrap; gap: 6px; }
+.togs button { font: 400 12px "JetBrains Mono", monospace; padding: 5px 10px; border: 1px solid var(--line); border-radius: 4px; background: var(--card); color: var(--ink-2); cursor: pointer; }
+.togs button[aria-pressed="true"] { background: var(--btn); color: var(--btn-ink); border-color: var(--btn); }
+.wire-t td { font-size: 12.5px; }
+@media (max-width: 900px) { .tiles { grid-template-columns: 1fr 1fr; } }
+</style>
+<script src="../shared/themes.js"></script>
+</head>
+<body>
+<nav>
+  <div class="wrap">
+    <a class="brand" href="../index.html">adc1-joystick-dma <span>ADC</span></a>
+    <a class="l" href="#wiring">Wiring</a>
+    <a class="l" href="#registers">Registers</a>
+    <a class="l" href="#ring">Ring buffer</a>
+    <a class="l" href="#order">Init order</a>
+    <button class="tg" id="theme"></button>
+  </div>
+</nav>
+
+<main class="wrap">
+<header class="hero">
+  <div>
+    <div class="eyebrow">planned program · ADC1 + DMA2, two channels</div>
+    <h1 style="margin-top:14px">Two axes in, <em>one ring buffer out.</em></h1>
+    <p class="serif">The joystick gives two voltages. ADC1 reads them one after the other, and DMA drops each result into memory so the CPU never has to catch them. This page is the wiring, the registers, and the ring.</p>
+    <div class="cta"><a class="btn dark" href="#registers">Build the registers →</a><a class="btn ghost" href="#ring">Run the ring buffer</a></div>
+  </div>
+  <div class="spec">
+    <div><span>X axis</span><b>PA0 = A0, ADC channel 0</b></div>
+    <div><span>Y axis</span><b>PA1 = A1, ADC channel 1</b></div>
+    <div><span>ADC1 / C_ADC base</span><b>0x40012000 / 0x40012300</b></div>
+    <div><span>DMA request</span><b>DMA2 stream 0 or 4, channel 0</b></div>
+    <div><span>ADCCLK</span><b>90 MHz / 4 = 22.5 MHz</b></div>
+  </div>
+</header>
+
+<div class="flow">
+  <div class="s"><i>YOU 1</i><b>Stick</b><span>two voltages, 0 to 3.3 V</span></div>
+  <div class="s hw"><i>HW 2</i><b>ADC1 scan</b><span>channel 0, then channel 1, over and over</span></div>
+  <div class="s hw"><i>HW 3</i><b>ADC_DR</b><span>one 16-bit register for both</span></div>
+  <div class="s hw"><i>HW 4</i><b>DMA2</b><span>copies DR to the buffer after every conversion</span></div>
+  <div class="s hw"><i>HW 5</i><b>Ring buffer</b><span>X, Y, X, Y, … then wraps</span></div>
+  <div class="s"><i>CODE 6</i><b>Your code</b><span>reads the half DMA is not writing</span></div>
+</div>
+<div class="flow-key"><b>HW</b> = hardware, no code running · after the setup, your code is only step 6</div>
+
+<section id="wiring">
+  <div class="sh"><div class="eyebrow">01 · what goes where</div><h2>Wiring</h2>
+    <p>Three wires carry the signals. The joystick's "+5V" pin goes to the <b>3V3</b> pin, so that its outputs never pass 3.3 V.</p></div>
+  <div class="two">
+    <div class="card">
+      <svg viewBox="0 0 520 190" role="img" aria-label="Joystick pins wired to Nucleo A0, A1, 3V3 and GND" style="width:100%;height:auto">
+        <rect class="svg-box" x="10" y="10" width="130" height="170" rx="5"/><text class="svg-m" x="75" y="30" text-anchor="middle">Joystick</text>
+        <rect class="svg-box" x="380" y="10" width="130" height="170" rx="5"/><text class="svg-m" x="445" y="30" text-anchor="middle">NUCLEO-F446RE</text>
+        <text class="svg-t" x="20" y="60">GND</text><text class="svg-t" x="20" y="88">+5V</text><text class="svg-t" x="20" y="116">VRx</text><text class="svg-t" x="20" y="144">VRy</text><text class="svg-t" x="20" y="170">SW</text>
+        <text class="svg-t" x="390" y="60">GND (CN6)</text><text class="svg-t" x="390" y="88">3V3 (CN6 pin 4)</text><text class="svg-t" x="390" y="116">A0 = PA0</text><text class="svg-t" x="390" y="144">A1 = PA1</text><text class="svg-s" x="390" y="170">(not used yet)</text>
+        <circle class="svg-dot" cx="140" cy="56" r="3"/><circle class="svg-dot" cx="140" cy="84" r="3"/><circle class="svg-dot" cx="140" cy="112" r="3"/><circle class="svg-dot" cx="140" cy="140" r="3"/>
+        <circle class="svg-dot" cx="380" cy="56" r="3"/><circle class="svg-dot" cx="380" cy="84" r="3"/><circle class="svg-dot" cx="380" cy="112" r="3"/><circle class="svg-dot" cx="380" cy="140" r="3"/>
+        <line class="svg-w" x1="140" y1="56" x2="380" y2="56"/>
+        <line class="svg-hot" x1="140" y1="84" x2="380" y2="84"/>
+        <line class="svg-w" x1="140" y1="112" x2="380" y2="112"/>
+        <line class="svg-w" x1="140" y1="140" x2="380" y2="140"/>
+        <text class="svg-t" x="260" y="78" text-anchor="middle" style="fill:var(--ember)">use 3V3, not 5V</text>
+        <text class="svg-s" x="260" y="106" text-anchor="middle">X voltage</text><text class="svg-s" x="260" y="134" text-anchor="middle">Y voltage</text>
+      </svg>
+    </div>
+    <div class="card">
+      <h3>Pin facts <span>checked</span></h3>
+      <table class="wire-t"><tbody>
+        <tr><td>A0</td><td>PA0</td><td>ADC123_IN0</td></tr>
+        <tr><td>A1</td><td>PA1</td><td>ADC123_IN1</td></tr>
+        <tr><td>3V3</td><td>CN6 pin 4</td><td>+3.3V</td></tr>
+      </tbody></table>
+      <p class="note" style="margin-top:10px">UM1724 §7.13, Table 19 (ARDUINO connectors on the F446RE). "ADC123" means the pin works on ADC1, ADC2 and ADC3. The joystick's pin labels are as typically printed: check yours. Analog-mode pins are not 5 V tolerant (RM0390 p.182).</p>
+    </div>
+  </div>
+</section>
+
+<section id="registers">
+  <div class="sh"><div class="eyebrow">02 · the numbers</div><h2>The registers we will write</h2>
+    <p>Pick a register, change its fields, and watch the hex and the rules. Start with <b>Load planned values</b>, then break things one at a time. Field positions are from the F446 SVD.</p></div>
+  <div class="two">
+    <div class="card">
+      <div class="seg regpick" id="regpick"></div>
+      <h3 id="rh">–</h3>
+      <div id="fields"></div>
+      <div class="out" id="rout"></div>
+      <div class="kv" id="rkv"></div>
+      <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm" id="plan">Load planned values</button><button class="btn sm ghost" id="zero">Reset values (all 0)</button></div>
+    </div>
+    <div style="display:grid;gap:16px;align-content:start">
+      <div class="card">
+        <h3>All six registers <span>click a row</span></h3>
+        <table class="regtab"><thead><tr><th>register</th><th>address</th><th>value</th><th></th></tr></thead><tbody id="regtab"></tbody></table>
+        <div class="score" id="rate" style="margin-top:10px"></div>
+      </div>
+      <div class="card"><h3>Rules <span>across registers</span></h3><div class="warns" id="rules"></div></div>
+    </div>
+  </div>
+</section>
+
+<section id="ring">
+  <div class="sh"><div class="eyebrow">03 · what DMA does with the results</div><h2>The ring buffer</h2>
+    <p>Each <b>Convert</b> is one ADC conversion. Move the sticks, then convert, and see where each result lands. Use the presets to meet each mistake.</p></div>
+  <div class="win"><div class="lab">
+    <div class="ctrls">
+      <label>stick X <input type="range" id="gx" min="0" max="100" value="70"> <span class="win-val" id="gxv"></span></label>
+      <label>stick Y <input type="range" id="gy" min="0" max="100" value="25"> <span class="win-val" id="gyv"></span></label>
+      <label>buffer <span class="seg" id="gn"></span></label>
+    </div>
+    <div class="ctrls"><div class="togs" id="togs"></div></div>
+    <div class="ctrls"><div class="togs" id="presets"></div></div>
+    <div>
+      <div class="ring" id="ring-cells"></div>
+      <div class="ptr-row ring" id="ring-ptr"></div>
+      <div class="ring" id="ring-half" style="grid-template-columns:1fr 1fr"></div>
+    </div>
+    <div class="tiles" id="tiles"></div>
+    <div class="lamps" id="lamps"></div>
+    <div class="ctrls"><button class="btn sm dark" id="conv1">Convert</button><button class="btn sm" id="conv4">Convert × 4</button><button class="btn sm" id="convN">Fill the ring</button><button class="btn sm ghost" id="clr">Clear HT / TC</button><button class="btn sm ghost" id="rec">Recover from OVR</button><button class="btn sm ghost" id="rst">Reset</button></div>
+    <div class="verdict-line" id="rv"></div>
+  </div></div>
+</section>
+
+<section id="order">
+  <div class="sh"><div class="eyebrow">04 · the program, in order</div><h2>adc_dma_init(), step by step</h2></div>
+  <ol class="order">
+    <li><b>Clocks</b><span>GPIOA, DMA2 (AHB1ENR) and ADC1 (APB2ENR), then a dummy read of each enable register</span></li>
+    <li><b>PA0 and PA1 to analog</b><span>MODER = 11, PUPDR = 00 (no pull)</span></li>
+    <li><b>ADC clock</b><span>C_ADC→CCR.ADCPRE = 01, PCLK2 / 4 = 22.5 MHz</span></li>
+    <li><b>Sample time</b><span>SMPR2: SMP0 = SMP1 = 011 (56 cycles)</span></li>
+    <li><b>Sequence</b><span>SQR1.L = 1 (two conversions), SQR3: SQ1 = 0, SQ2 = 1</span></li>
+    <li><b>Scan mode</b><span>CR1.SCAN = 1, RES = 00 (12 bit)</span></li>
+    <li class="key"><b>DMA stream 0, channel 0: set up and enable</b><span>PAR = &amp;ADC1→DR, M0AR = buffer, NDTR = N, half-word sizes, MINC, CIRC, then EN. Do this before the ADC starts, or the first result has no one to take it and the next one overruns it.</span></li>
+    <li><b>Turn the ADC on</b><span>CR2 = ADON | CONT | DMA | DDS, then wait about 3 µs (tSTAB)</span></li>
+    <li class="key"><b>Start</b><span>CR2 |= SWSTART. In continuous mode the ADC keeps converting by itself after this.</span></li>
+  </ol>
+</section>
+
+<section id="gotchas">
+  <div class="sh"><div class="eyebrow">05 · easy to get wrong</div><h2>Gotchas</h2></div>
+  <div class="gl">
+    <div><b>DDS = 0 stops a circular ring</b>After the last transfer the ADC issues no more DMA requests (RM0390 p.364). Set DDS = 1 for circular mode.</div>
+    <div><b>SCAN = 0 reads only SQ1</b>The ADC scans all the channels in the sequence only when SCAN is set (p.358). Y never appears.</div>
+    <div><b>The buffer is half-words</b>ADC_DR is 16 bits wide. Size both DMA sides as half-words (PSIZE = MSIZE = 01). Bytes would keep only the low 8 bits.</div>
+    <div><b>Read the half DMA is not writing</b>Half-transfer and transfer-complete flags tell you which half is safe. Reading the half DMA is filling can mix X from one scan with Y from the next.</div>
+    <div><b>OVR blocks DMA</b>If a result is lost, OVR sets and DMA requests stop. Recover by reinitialising DMA, clearing OVR in ADC_SR, and triggering the ADC again (p.364).</div>
+    <div><b>5 V on the joystick</b>The pin cannot exceed VREF+ (3.3 V). Power the joystick from 3V3.</div>
+  </div>
+</section>
+
+<footer>Sources: SVD (<code>svd/stm32f446re.svd</code>, device STM32F446): ADC1 SR 0x40012000, CR1 0x…004, CR2 0x…008, SMPR2 0x…010, SQR1 0x…02C, SQR3 0x…034, DR 0x…04C; C_ADC CCR 0x40012304 · RM0390 §13: p.358 scan mode, p.363 conversion time, p.364 DMA, DDS and OVR recovery, p.379 <code>RES</code>, p.384 <code>SMPx</code> codes and layout (the SVD lists SMPR2 as one blob; SMP0 is bits 2:0, SMP1 is 5:3 as in the CMSIS header), p.390 <code>ADCPRE</code>; DMA2 request mapping Table 29, p.204 · datasheet Table 74 (tSTAB up to 3 µs) · UM1724 §7.13. Simplified: the ring model is one conversion per click, in order, with no timing; <code>SCAN = 0</code> is shown as "only the first conversion in the sequence" (p.358 describes the scan case); with DMA off the model shows no OVR (the manual ties it to EOCS = 1, p.364). The planned values are what the program will write; the program is not written yet.</footer>
+</main>
+
+<script src="../shared/theme.js"></script>
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var PCLK2 = 90e6, SMPC = [3, 15, 28, 56, 84, 112, 144, 480];
+  var BITN = [12, 10, 8, 6];
+  function hex(v) { return '0x' + ('00000000' + (v >>> 0).toString(16).toUpperCase()).slice(-8); }
+  function bin(v, w) { return ('0000000000000000' + v.toString(2)).slice(-w); }
+
+  /* ---------- registers (positions from the SVD; SMPx layout from RM0390 p.384) ---------- */
+  var SMPOPT = SMPC.map(function (k, i) { return bin(i, 3) + ' · ' + k + ' cycles'; });
+  var REGS = [
+    { id: 'CCR', name: 'C_ADC→CCR', addr: 0x40012304, fields: [
+      { n: 'ADCPRE', lo: 16, w: 2, opts: ['00 · PCLK2 / 2 = 45 MHz', '01 · PCLK2 / 4 = 22.5 MHz', '10 · PCLK2 / 6 = 15 MHz', '11 · PCLK2 / 8 = 11.25 MHz'] }] },
+    { id: 'CR1', name: 'ADC1→CR1', addr: 0x40012004, fields: [
+      { n: 'RES', lo: 24, w: 2, opts: ['00 · 12 bit', '01 · 10 bit', '10 · 8 bit', '11 · 6 bit'] },
+      { n: 'SCAN', lo: 8, w: 1 }] },
+    { id: 'CR2', name: 'ADC1→CR2', addr: 0x40012008, fields: [
+      { n: 'SWSTART', lo: 30, w: 1 }, { n: 'ALIGN', lo: 11, w: 1 }, { n: 'EOCS', lo: 10, w: 1 }, { n: 'DDS', lo: 9, w: 1 }, { n: 'DMA', lo: 8, w: 1 }, { n: 'CONT', lo: 1, w: 1 }, { n: 'ADON', lo: 0, w: 1 }] },
+    { id: 'SMPR2', name: 'ADC1→SMPR2', addr: 0x40012010, fields: [
+      { n: 'SMP1', lo: 3, w: 3, opts: SMPOPT }, { n: 'SMP0', lo: 0, w: 3, opts: SMPOPT }] },
+    { id: 'SQR1', name: 'ADC1→SQR1', addr: 0x4001202C, fields: [
+      { n: 'L', lo: 20, w: 4, num: true, max: 15 }] },
+    { id: 'SQR3', name: 'ADC1→SQR3', addr: 0x40012034, fields: [
+      { n: 'SQ2', lo: 5, w: 5, num: true, max: 18 }, { n: 'SQ1', lo: 0, w: 5, num: true, max: 18 }] }
+  ];
+  var PLAN = { CCR: { ADCPRE: 1 }, CR1: { RES: 0, SCAN: 1 }, CR2: { SWSTART: 0, ALIGN: 0, EOCS: 0, DDS: 1, DMA: 1, CONT: 1, ADON: 1 }, SMPR2: { SMP1: 3, SMP0: 3 }, SQR1: { L: 1 }, SQR3: { SQ2: 1, SQ1: 0 } };
+  var vals = {}, sel = 'CR2';
+  function load(src) { REGS.forEach(function (r) { vals[r.id] = {}; r.fields.forEach(function (f) { vals[r.id][f.n] = src ? src[r.id][f.n] : 0; }); }); }
+  function regval(r) { var v = 0; r.fields.forEach(function (f) { v |= vals[r.id][f.n] << f.lo; }); return v >>> 0; }
+  function g(r, f) { return vals[r][f]; }
+  function timing() {
+    var f = PCLK2 / [2, 4, 6, 8][g('CCR', 'ADCPRE')], n = BITN[g('CR1', 'RES')], L = g('SQR1', 'L') + 1;
+    var ks = [SMPC[g('SMPR2', 'SMP0')], SMPC[g('SMPR2', 'SMP1')]], cyc = 0, i;
+    for (i = 0; i < L; i++) cyc += (ks[i] === undefined ? 3 : ks[i]) + n;
+    return { f: f, n: n, L: L, cyc: cyc, scan: cyc / f };
+  }
+  function rules() {
+    var out = [], t = timing();
+    if (g('CCR', 'ADCPRE') === 0) out.push(['warn', 'ADCCLK = 45 MHz is above the 36 MHz maximum (datasheet Table 74). Use /4.']);
+    if (g('CR1', 'SCAN') === 0 && g('SQR1', 'L') > 0) out.push(['warn', 'SCAN = 0 but L = ' + g('SQR1', 'L') + ': only the first conversion (SQ1) runs. Y never converts.']);
+    if (g('CR2', 'DMA') === 1 && g('CR2', 'DDS') === 0) out.push(['warn', 'DMA = 1 but DDS = 0: after the last transfer the ADC stops asking DMA (RM0390 p.364). A circular ring stops.']);
+    if (g('CR2', 'DMA') === 0 && g('CR2', 'CONT') === 1) out.push(['warn', 'DMA = 0 with CONT = 1: ADC_DR is overwritten every conversion. With two channels, X is lost when Y arrives.']);
+    if (g('CR2', 'SWSTART') === 1 && g('CR2', 'ADON') === 0) out.push(['warn', 'SWSTART with ADON = 0. Set ADON first and wait about 3 µs (tSTAB, datasheet Table 74), then start.']);
+    if (g('CR2', 'ALIGN') === 1) out.push(['warn', 'ALIGN = 1 left-aligns the result: the 12 bits sit in bits 15:4, so every number reads 16 times too big.']);
+    if (g('SMPR2', 'SMP0') < 3 || (g('SQR1', 'L') > 0 && g('SMPR2', 'SMP1') < 3)) out.push(['warn', 'A sample time under 56 cycles is short for a 2.5 kΩ joystick source: see the first page (3 cycles reads about 300 steps low).']);
+    if (g('SQR3', 'SQ1') !== 0 || (g('SQR1', 'L') > 0 && g('SQR3', 'SQ2') !== 1)) out.push(['info', 'The joystick is on channels 0 and 1 (PA0, PA1). Other channel numbers read other pins.']);
+    var planned = REGS.every(function (r) { return r.fields.every(function (f) { return vals[r.id][f.n] === PLAN[r.id][f.n]; }); });
+    if (planned) out.push(['good', 'These are the planned values. SWSTART is written last, as a separate step.']);
+    else if (!out.length) out.push(['info', 'No rule is broken, but this is not the planned set.']);
+    return out;
+  }
+  function decode(r) {
+    var t = timing(), kv = [];
+    if (r.id === 'CCR') kv.push(['ADCCLK', (t.f / 1e6) + ' MHz' + (t.f > 36e6 ? ' (too fast)' : '')]);
+    if (r.id === 'CR1') kv.push(['resolution', t.n + ' bit, minimum ' + (3 + t.n) + ' cycles'], ['scan', g('CR1', 'SCAN') ? 'all channels in the sequence' : 'first conversion only']);
+    if (r.id === 'CR2') kv.push(['after ADON + start', g('CR2', 'CONT') ? 'keeps converting' : 'one scan, then stops'], ['each result', g('CR2', 'DMA') ? 'DMA request' + (g('CR2', 'DDS') ? ', requests continue' : ', requests stop after the last transfer') : 'stays in ADC_DR'], ['alignment', g('CR2', 'ALIGN') ? 'left (bits 15:4)' : 'right (bits 11:0)']);
+    if (r.id === 'SMPR2') kv.push(['channel 0', SMPC[g('SMPR2', 'SMP0')] + ' cycles = ' + (SMPC[g('SMPR2', 'SMP0')] / t.f * 1e6).toFixed(2) + ' µs sampling'], ['channel 1', SMPC[g('SMPR2', 'SMP1')] + ' cycles = ' + (SMPC[g('SMPR2', 'SMP1')] / t.f * 1e6).toFixed(2) + ' µs sampling']);
+    if (r.id === 'SQR1') kv.push(['conversions per scan', String(g('SQR1', 'L') + 1) + ' (L + 1)']);
+    if (r.id === 'SQR3') kv.push(['scan order', 'channel ' + g('SQR3', 'SQ1') + ', then channel ' + g('SQR3', 'SQ2')]);
+    return kv;
+  }
+  function renderRegs() {
+    var r = REGS.filter(function (x) { return x.id === sel; })[0];
+    $('rh').innerHTML = r.name + ' <span>' + hex(r.addr) + '</span>';
+    var fh = '';
+    r.fields.forEach(function (f) {
+      var pos = f.w === 1 ? '[' + f.lo + ']' : '[' + (f.lo + f.w - 1) + ':' + f.lo + ']', ctl;
+      if (f.opts) ctl = '<select data-f="' + f.n + '">' + f.opts.map(function (o, i) { return '<option value="' + i + '"' + (vals[r.id][f.n] === i ? ' selected' : '') + '>' + o + '</option>'; }).join('') + '</select>';
+      else if (f.num) ctl = '<input type="number" data-f="' + f.n + '" min="0" max="' + f.max + '" value="' + vals[r.id][f.n] + '">';
+      else ctl = '<input class="chk" type="checkbox" data-f="' + f.n + '"' + (vals[r.id][f.n] ? ' checked' : '') + '>';
+      fh += '<div class="field"><span class="fn">' + f.n + '<small>' + pos + '</small></span>' + ctl + '</div>';
+    });
+    $('fields').innerHTML = fh;
+    Array.prototype.forEach.call($('fields').querySelectorAll('[data-f]'), function (el) {
+      el.onchange = function () {
+        var f = r.fields.filter(function (x) { return x.n === el.getAttribute('data-f'); })[0];
+        vals[r.id][f.n] = el.type === 'checkbox' ? (el.checked ? 1 : 0) : Math.max(0, Math.min(f.max === undefined ? 7 : f.max, parseInt(el.value, 10) || 0));
+        renderRegs();
+      };
+    });
+    var terms = r.fields.filter(function (f) { return vals[r.id][f.n]; }).map(function (f) { return r.id + '_' + f.n; });
+    $('rout').innerHTML = r.name.replace('→', '->') + ' = <span>' + hex(regval(r)) + '</span>';
+    $('rkv').innerHTML = decode(r).map(function (x) { return '<div><span>' + x[0] + '</span><b>' + x[1] + '</b></div>'; }).join('');
+    var rows = '';
+    REGS.forEach(function (x) {
+      var dif = REGS.length && x.fields.some(function (f) { return vals[x.id][f.n] !== PLAN[x.id][f.n]; });
+      rows += '<tr data-r="' + x.id + '" class="' + (x.id === sel ? 'sel' : '') + '"><td>' + x.name + '</td><td>' + hex(x.addr) + '</td><td>' + hex(regval(x)) + '</td><td class="' + (dif ? 'dif' : '') + '">' + (dif ? 'differs from plan' : 'planned') + '</td></tr>';
+    });
+    $('regtab').innerHTML = rows;
+    Array.prototype.forEach.call($('regtab').querySelectorAll('tr'), function (tr) { tr.onclick = function () { sel = tr.getAttribute('data-r'); pick(); }; });
+    var t = timing();
+    $('rate').innerHTML = '<span class="chip">one scan ' + (t.scan * 1e6).toFixed(2) + ' µs</span><span class="chip">' + (1 / t.scan / 1000).toFixed(0) + ' k scans/s</span><span class="chip ' + (t.f > 36e6 ? 'bad' : '') + '">ADCCLK ' + (t.f / 1e6) + ' MHz</span>';
+    $('rules').innerHTML = rules().map(function (x) { return '<div class="warnbox ' + (x[0] === 'warn' ? '' : x[0]) + '">' + x[1] + '</div>'; }).join('');
+  }
+  function pick() {
+    $('regpick').innerHTML = '';
+    REGS.forEach(function (r) {
+      var b = document.createElement('button'); b.textContent = r.id; b.setAttribute('aria-pressed', String(r.id === sel));
+      b.onclick = function () { sel = r.id; pick(); }; $('regpick').appendChild(b);
+    });
+    renderRegs();
+  }
+  $('plan').onclick = function () { load(PLAN); pick(); };
+  $('zero').onclick = function () { load(null); pick(); };
+  load(PLAN); pick();
+
+  /* ---------- ring buffer ---------- */
+  var L = { scan: 1, dma: 1, dds: 1, circ: 1, late: 0, n: 8 }, S;
+  var TOGS = [['scan', 'SCAN'], ['dma', 'DMA'], ['dds', 'DDS'], ['circ', 'CIRC (stream)'], ['late', 'ADC starts before DMA']];
+  var PRESETS = [['planned', { scan: 1, dma: 1, dds: 1, circ: 1, late: 0 }], ['forgot DDS', { dds: 0 }], ['forgot SCAN', { scan: 0 }], ['forgot CIRC', { circ: 0 }], ['no DMA', { dma: 0 }], ['ADC before DMA', { late: 1 }]];
+  function fresh() { S = { buf: [], idx: 0, dr: null, drCh: 0, unread: false, seq: 0, stream: !L.late, lateArm: !!L.late, ht: false, tc: false, ovr: false, stalled: false, stopped: false, count: 0, lost: 0, last: '' }; for (var i = 0; i < L.n; i++) S.buf.push(null); }
+  function stickVal(p) { return Math.min(4095, Math.floor(p / 100 * 4096)); }
+  function convert() {
+    if (S.stalled) return;
+    var ch = L.scan ? S.seq : 0, val = stickVal(+$(ch === 0 ? 'gx' : 'gy').value), had = S.unread;
+    S.seq = L.scan ? 1 - S.seq : 0; S.count++; S.dr = val; S.drCh = ch;
+    if (!L.dma) { if (had) S.lost++; S.unread = true; return; }
+    if (had) { S.ovr = true; S.stalled = true; S.lost++; return; }                 // overrun in DMA mode: requests blocked (RM0390 p.364)
+    if (S.stopped) { S.lost++; return; }                                           // DDS = 0 after the last transfer: no request, no overrun
+    if (!S.stream) { S.unread = true; if (S.lateArm) { S.stream = true; S.lateArm = false; } return; }
+    S.buf[S.idx] = { ch: ch, val: val }; S.idx++; S.unread = false;
+    if (S.idx === L.n / 2) S.ht = true;
+    if (S.idx === L.n) { S.tc = true; if (L.circ) S.idx = 0; else S.stream = false; if (!L.dds) S.stopped = true; }
+  }
+  function many(k) { for (var i = 0; i < k; i++) convert(); renderRing(); }
+  function buildTogs() {
+    $('togs').innerHTML = ''; $('presets').innerHTML = '';
+    TOGS.forEach(function (t) { var b = document.createElement('button'); b.textContent = t[1] + ' = ' + L[t[0]]; b.setAttribute('aria-pressed', String(!!L[t[0]])); b.onclick = function () { L[t[0]] ^= 1; fresh(); buildTogs(); renderRing(); }; $('togs').appendChild(b); });
+    PRESETS.forEach(function (p) { var b = document.createElement('button'); b.textContent = p[0]; b.setAttribute('aria-pressed', 'false'); b.onclick = function () { L.scan = 1; L.dma = 1; L.dds = 1; L.circ = 1; L.late = 0; for (var k in p[1]) L[k] = p[1][k]; fresh(); buildTogs(); renderRing(); }; $('presets').appendChild(b); });
+    $('gn').innerHTML = '';
+    [8, 16].forEach(function (n) { var b = document.createElement('button'); b.textContent = n + ' half-words'; b.setAttribute('aria-pressed', String(L.n === n)); b.onclick = function () { L.n = n; fresh(); buildTogs(); renderRing(); }; $('gn').appendChild(b); });
+  }
+  function renderRing() {
+    var n = L.n, cells = '', ptr = '', half = '', i;
+    $('gxv').innerHTML = stickVal(+$('gx').value) + '<small>X code</small>'; $('gyv').innerHTML = stickVal(+$('gy').value) + '<small>Y code</small>';
+    $('ring-cells').style.gridTemplateColumns = $('ring-ptr').style.gridTemplateColumns = 'repeat(' + n + ', minmax(0, 1fr))';
+    var writing = L.dma && S.stream && !S.stalled && !S.stopped;
+    for (i = 0; i < n; i++) {
+      var c = S.buf[i];
+      cells += '<div class="cell ' + (c ? (c.ch === 0 ? 'x' : 'y') : 'empty') + (writing && i === S.idx ? ' w' : '') + '"><small>[' + i + ']</small>' + (c ? (c.ch === 0 ? 'X ' : 'Y ') + c.val : '–') + '</div>';
+      ptr += '<div class="ptr">' + (writing && i === S.idx ? '▲ DMA' : '') + '</div>';
+    }
+    $('ring-cells').innerHTML = cells; $('ring-ptr').innerHTML = ptr;
+    var firstBusy = writing && S.idx < n / 2, secondBusy = writing && S.idx >= n / 2;
+    half = '<div class="half ' + (firstBusy ? 'busy' : secondBusy ? 'safe' : '') + '">first half [0..' + (n / 2 - 1) + ']' + (firstBusy ? ' · DMA writing' : secondBusy ? ' · safe to read' : '') + '</div><div class="half ' + (secondBusy ? 'busy' : firstBusy ? 'safe' : '') + '">second half [' + (n / 2) + '..' + (n - 1) + ']' + (secondBusy ? ' · DMA writing' : firstBusy ? ' · safe to read' : '') + '</div>';
+    $('ring-half').innerHTML = half;
+    $('tiles').innerHTML =
+      '<div class="tile"><b>ADC_DR</b><div class="v">' + (S.dr === null ? '–' : S.dr) + '<small>' + (S.dr === null ? 'nothing yet' : (S.drCh ? 'Y' : 'X') + (S.unread ? ', not yet taken' : ', taken')) + '</small></div></div>' +
+      '<div class="tile"><b>DMA NDTR</b><div class="v">' + (L.dma ? (S.stream ? n - S.idx : 0) : '–') + '<small>' + (L.dma ? (S.stream ? 'items left in this lap' : 'stream disabled') : 'no stream') + '</small></div></div>' +
+      '<div class="tile"><b>conversions</b><div class="v">' + S.count + '</div></div>' +
+      '<div class="tile"><b>results lost</b><div class="v">' + S.lost + '</div></div>';
+    $('lamps').innerHTML = [['HTIF', S.ht, ''], ['TCIF', S.tc, ''], ['ADC OVR', S.ovr, 'bad'], ['requests stopped (DDS = 0)', S.stopped, 'bad']].map(function (l) { return '<span class="lamp ' + (l[1] ? 'on ' : '') + l[2] + '"><i></i>' + l[0] + '</span>'; }).join('');
+    var msg, cls = '';
+    var filled = S.buf.filter(Boolean), order = filled.every(function (c, k) { return c.ch === (L.scan ? k % 2 : 0); });
+    if (S.stalled) { msg = '<b>OVR = 1.</b> A result was overwritten before anyone took it, so DMA requests are blocked and the ADC is stuck. Recover: reinitialise DMA, clear OVR, start again (RM0390 p.364). Press <b>Recover from OVR</b>.'; cls = 'bad'; }
+    else if (!L.dma) { msg = '<b>DMA = 0.</b> There is no buffer. ADC_DR holds only the newest result, and each conversion overwrites the one before: ' + S.lost + ' lost so far.'; cls = 'bad'; }
+    else if (S.stopped) { msg = '<b>DDS = 0.</b> After the last transfer the ADC stops asking DMA (p.364). The buffer is frozen, new results are thrown away, and there is no error to warn you. Restart needs DMA = 0, then 1.'; cls = 'bad'; }
+    else if (!L.scan) { msg = '<b>SCAN = 0.</b> Only the first conversion in the sequence (X) runs, over and over. Every slot is X and Y never appears.'; cls = 'bad'; }
+    else if (!L.dds || !L.circ) { msg = L.circ ? 'DDS = 0 will freeze the ring after the first lap.' : 'CIRC = 0: the stream disables itself after one lap. The ADC keeps converting, nothing takes the result, and the second conversion after the lap overruns.'; cls = 'bad'; }
+    else if (!filled.length) msg = 'Press <b>Convert</b>. The planned setup writes X, Y, X, Y… from slot 0.';
+    else if (!order) { msg = '<b>Out of step.</b> Even slots should be X and odd slots Y. The scan and the DMA are one conversion apart.'; cls = 'bad'; }
+    else { msg = '<b>In step.</b> Even slots are X, odd slots are Y, and the ring wraps. Read the half marked "safe to read".'; cls = 'ok'; }
+    if (L.late && !S.stalled && S.count === 0) msg = 'The ADC will start before the DMA stream is enabled. Press <b>Convert</b> twice.';
+    $('rv').className = 'verdict-line ' + cls; $('rv').innerHTML = msg;
+  }
+  $('conv1').onclick = function () { many(1); }; $('conv4').onclick = function () { many(4); };
+  $('convN').onclick = function () { many(L.n); };
+  $('clr').onclick = function () { S.ht = S.tc = false; renderRing(); };
+  $('rec').onclick = function () { S.ovr = false; S.stalled = false; S.idx = 0; S.buf = S.buf.map(function () { return null; }); S.stream = true; S.stopped = false; S.unread = false; S.seq = 0; S.lateArm = false; renderRing(); };
+  $('rst').onclick = function () { fresh(); renderRing(); };
+  $('gx').oninput = $('gy').oninput = renderRing;
+  fresh(); buildTogs(); renderRing();
+  window.ADCDMA = { L: L, convert: convert, fresh: fresh, render: renderRing, S: function () { return S; }, vals: vals, regval: function (id) { return regval(REGS.filter(function (r) { return r.id === id; })[0]); }, rules: rules, timing: timing, load: load, PLAN: PLAN, pick: pick };
+})();
+</script>
+</body>
+</html>

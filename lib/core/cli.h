@@ -5,6 +5,8 @@
 
 /*
  * Tiny command line over the UART (lib/core/uart.h must be initialised first).
+ * Most programs only call cli_run(). Use cli_start() and cli_feed() when the
+ * main loop has other work to do.
  *
  * Built in:
  *   help
@@ -24,5 +26,13 @@ typedef struct {
 /* The table must outlive the CLI: pass a static array. */
 void cli_start(const cli_cmd_t *cmds, uint32_t count);   /* banner and first prompt */
 void cli_feed(char c);              /* one received character: echo, edit, or run on Enter */
+
+/* cli_start(), then feeds received characters for ever, sleeping while there are
+   none. Never returns. */
+void cli_run(const cli_cmd_t *cmds, uint32_t count);
+
+/* For command output. */
+void cli_print_num(const char *label, uint32_t value);   /* label, then decimal */
+void cli_print_reg(const char *name, uint32_t value);    /* name, 8 hex digits, new line */
 
 #endif

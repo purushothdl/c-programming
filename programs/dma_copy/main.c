@@ -1,6 +1,8 @@
 #include "stm32f4xx.h"
 #include "clock.h"
 #include "cli.h"
+#include "cycles.h"
+#include "dma.h"
 #include "fmt.h"
 #include "uart.h"
 
@@ -31,7 +33,6 @@
 
 #define BUF_WORDS       1024u
 #define GUARD           0xDEADBEEFu             /* fills dst before a copy: shows an overrun */
-#define TIMER_RELOAD    0x00FFFFFFu             /* SysTick is 24 bits */
 #define POLL_LIMIT      2000000u                /* generous: bounds a stuck stream */
 
 /* Stream 0 flags in LISR/LIFCR: TEIF0, DMEIF0, FEIF0 and TCIF0 (SVD). */
@@ -56,25 +57,6 @@ typedef struct {
     int cpu_ok;
     int dma_ok;
 } result_t;
-
-/* ---------- timer ---------- */
-
-static void timer_init(void)
-{
-    SysTick->LOAD = TIMER_RELOAD;
-    SysTick->VAL = 0u;
-    SysTick->CTRL = SysTick_CTRL_CLKSOURCE_Msk | SysTick_CTRL_ENABLE_Msk;
-}
-
-static inline uint32_t now(void)
-{
-    return SysTick->VAL;
-}
-
-static uint32_t since(uint32_t t0)
-{
-    return (t0 - now()) & TIMER_RELOAD;         /* counts down, so t0 is the larger value */
-}
 
 /* ---------- the two copies ---------- */
 
@@ -112,13 +94,9 @@ static void cpu_copy(uint32_t *dst, const uint32_t *src, uint32_t n)
 static int dma_copy(uint32_t *dst, const uint32_t *src, uint32_t n, uint32_t *setup)
 {
     DMA_Stream_TypeDef *s = DMA2_Stream0;
-    uint32_t t0 = now();
+    uint32_t t0 = cycles_now();
 
-    /* The configuration bits are write-protected while EN = 1 (p.227, p.230):
-       stop the stream and wait until EN reads 0 before touching them. */
-    s->CR &= ~DMA_SxCR_EN;
-    while ((s->CR & DMA_SxCR_EN) != 0u) {
-    }
+    dma_stream_stop(s);                         /* configuration is locked while EN = 1 */
     DMA2->LIFCR = S0_ALL_FLAGS;                 /* a flag from the last run would end the wait at once */
 
     s->PAR = (uint32_t)src;
@@ -127,7 +105,7 @@ static int dma_copy(uint32_t *dst, const uint32_t *src, uint32_t n, uint32_t *se
     s->FCR = DMA_SxFCR_DMDIS | DMA_SxFCR_FTH;   /* direct mode off, drain at a full FIFO (p.230) */
     s->CR = S0_CONFIG;
     s->CR = S0_CONFIG | DMA_SxCR_EN;
-    *setup = since(t0);
+    *setup = cycles_since(t0);
 
     for (uint32_t i = 0u; i < POLL_LIMIT; i++) {
         uint32_t flags = DMA2->LISR;
@@ -152,17 +130,17 @@ static void measure(uint32_t n, result_t *r)
     fill();
     cpu_copy(g_dst, g_src, n);
     fill();
-    t0 = now();
+    t0 = cycles_now();
     cpu_copy(g_dst, g_src, n);
-    r->cpu = since(t0) - g_overhead;
+    r->cpu = cycles_since(t0) - g_overhead;
     r->cpu_ok = check(n);
 
     fill();
     (void)dma_copy(g_dst, g_src, n, &setup);
     fill();
-    t0 = now();
+    t0 = cycles_now();
     rc = dma_copy(g_dst, g_src, n, &setup);
-    r->dma_total = since(t0) - g_overhead;
+    r->dma_total = cycles_since(t0) - g_overhead;
     r->dma_setup = setup;
     r->dma_ok = (rc == COPY_OK) ? check(n) : rc;
 }
@@ -282,22 +260,10 @@ int main(void)
     uart_init();
     RCC->AHB1ENR |= RCC_AHB1ENR_DMA2EN;
     (void)RCC->AHB1ENR;                         /* let the clock enable settle before the first access */
-    timer_init();
+    cycles_start();
 
-    uint32_t t0 = now();                        /* cost of one start and one stop read */
-    g_overhead = since(t0);
+    uint32_t t0 = cycles_now();                 /* cost of one start and one stop read */
+    g_overhead = cycles_since(t0);
 
-    cli_start(g_commands, sizeof g_commands / sizeof g_commands[0]);
-
-    for (;;) {
-        __disable_irq();
-        if (uart_rx_empty()) {
-            __WFI();
-            __enable_irq();
-            continue;
-        }
-        __enable_irq();
-
-        cli_feed((char)uart_rx_pop());
-    }
+    cli_run(g_commands, sizeof g_commands / sizeof g_commands[0]);
 }

@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Joystick, position to voltage, interactive</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=EB+Garamond:wght@400;500&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/style.css">
+<style>
+[hidden] { display: none !important; }
+.t { font: 400 10.5px "Inter", sans-serif; fill: var(--ink-2); }
+.m { font: 500 11px "JetBrains Mono", monospace; fill: var(--ink); }
+.s { font: 400 9.5px "JetBrains Mono", monospace; fill: var(--ink-3); }
+.ln { stroke: var(--ink-2); stroke-width: 1.3; fill: none; }
+.grid { stroke: var(--line-2); fill: none; }
+.dash { stroke: var(--ink-3); stroke-dasharray: 4 4; fill: none; }
+.hot { stroke: var(--ember); stroke-width: 1.8; fill: none; }
+.okl { stroke: var(--ok); stroke-width: 1.8; fill: none; }
+.face-f { fill: var(--card-2); stroke: var(--line); }
+.face-t { fill: var(--linen); stroke: var(--line); }
+.face-r { fill: var(--line-2); stroke: var(--line); }
+.cap-g { fill: var(--ink-3); }
+.cap-v { fill: var(--ember); }
+.wip { fill: var(--card); stroke: var(--ember); stroke-width: 1.6; }
+.dot { fill: var(--ember); }
+.plate { fill: var(--card-2); stroke: var(--line); }
+.shadow { fill: var(--line); }
+.knob { fill: var(--card); stroke: var(--ember); stroke-width: 2; cursor: grab; }
+.pad:focus-visible { outline: 2px solid var(--ember); outline-offset: 2px; }
+.bad-zone { fill: color-mix(in srgb, var(--bad) 14%, transparent); }
+.brk-b { stroke: var(--ok); stroke-width: 1.6; fill: none; }
+.brk-t { stroke: var(--ember); stroke-width: 1.6; fill: none; }
+.padwrap { touch-action: none; user-select: none; }
+.labgrid { display: grid; grid-template-columns: minmax(0, 320px) minmax(0, 1fr); gap: 16px; align-items: start; }
+.q h3 { font-weight: 500; }
+.q p { margin: 0; }
+.q strong { font-weight: 500; color: var(--ink); }
+.rd { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.rd .card .big { font-size: 24px; }
+@media (max-width: 900px) { .labgrid { grid-template-columns: 1fr; } .rd { grid-template-columns: 1fr; } }
+</style>
+<script src="../shared/themes.js"></script>
+</head>
+<body>
+<nav>
+  <div class="wrap">
+    <a class="brand" href="../index.html">joystick-voltage <span>ADC</span></a>
+    <a class="l" href="#answers">Answers</a>
+    <a class="l" href="#lab">Lab</a>
+    <a class="l" href="#gotchas">Gotchas</a>
+    <button class="tg" id="theme"></button>
+  </div>
+</nav>
+
+<main class="wrap">
+<header class="hero">
+  <div>
+    <div class="eyebrow">the joystick, before the ADC sees it</div>
+    <h1 style="margin-top:14px">A sliding contact on a resistor <em>picks off a voltage.</em></h1>
+    <p class="serif">Each axis is a resistor track between 3V3 and GND. The wiper touches the track at one point, and the voltage there is the fraction of the way along. Move the stick, and the contact slides.</p>
+    <div class="cta"><a class="btn dark" href="#lab">Move the stick →</a></div>
+  </div>
+  <div class="spec">
+    <div><span>Supply</span><b>3V3 and GND</b></div>
+    <div><span>Pot track</span><b>10 kΩ (assumed)</b></div>
+    <div><span>Voltage range</span><b>0 to 3.3 V</b></div>
+    <div><span>Code range</span><b>0 to 4095</b></div>
+    <div><span>Centre</span><b>1.65 V, code about 2048</b></div>
+  </div>
+</header>
+
+<section id="answers">
+  <div class="sh"><div class="eyebrow">00 · three questions, short answers</div><h2>Before the lab</h2></div>
+  <div class="three q">
+    <div class="card"><h3>Why do the source and the ADC have resistors?</h3>
+      <p><strong>Only one resistor is a real part:</strong> the pot's track. It lets the wiper pick any voltage between 3V3 and GND without shorting them.</p>
+      <p style="margin-top:6px">The other two are side effects. <strong>R source</strong> is what the ADC sees looking back into the wiper (the two halves of the track side by side). <strong>R inside the ADC</strong> is its sampling switch, since a real switch cannot be 0 Ω. Both only slow down the charging of the capacitor.</p></div>
+    <div class="card"><h3>Is the middle 0 V? Right positive, left negative?</h3>
+      <p><strong>No.</strong> The middle is about half the supply: 1.65 V, code about 2048. One end is about 0 V (code 0) and the other about 3.3 V (code 4095).</p>
+      <p style="margin-top:6px">The ADC cannot read below 0 V (input range 0 to VREF+). "Negative" is only a software idea: <strong>code − 2048</strong> gives −2048 to +2047. X and Y are two separate pots, each with its own wire and ADC channel.</p></div>
+    <div class="card"><h3>Where is the voltage measured?</h3>
+      <p><strong>At the wiper</strong>, the middle terminal of the pot. It is a contact that slides along the track and touches it at one point.</p>
+      <p style="margin-top:6px">The voltage there is 3.3 V × (the part of the track between the wiper and the GND end, as a fraction of the whole). Half way along gives half the supply.</p></div>
+  </div>
+</section>
+
+<section id="lab">
+  <div class="sh"><div class="eyebrow">01 · position to voltage</div><h2>The lab</h2>
+    <p>Drag the knob (or use the sliders and arrow keys). The cutaway shows one pot, with the contact sliding on the track. Then change the track resistance, add a load, or shorten the ADC sampling, and watch the charts.</p></div>
+  <div class="win"><div class="lab">
+    <div class="ctrls">
+      <label>pot in the cutaway <span class="seg" id="axis"></span></label>
+      <label>pot track <span class="seg" id="rtot"></span></label>
+      <label>load on the wiper <span class="seg" id="load"></span></label>
+      <label>ADC sampling <select id="smp"></select></label>
+    </div>
+    <div class="labgrid">
+      <div style="display:grid;gap:10px">
+        <div class="padwrap"><svg id="pad" class="pad" viewBox="0 0 320 330" tabindex="0" role="application" aria-label="Joystick position. Drag the knob or use the arrow keys."></svg></div>
+        <div class="ctrls"><label>X <input type="range" id="sx" min="0" max="100" value="50" style="width:130px"></label><label>Y <input type="range" id="sy" min="0" max="100" value="50" style="width:130px"></label><button class="btn sm" id="centre">Centre</button></div>
+      </div>
+      <div style="display:grid;gap:10px;min-width:0">
+        <svg id="pot" viewBox="0 0 600 330" role="img" aria-label="One potentiometer: resistor track, sliding contact, and the voltage along the track"></svg>
+        <div class="score" id="chips"></div>
+      </div>
+    </div>
+    <div class="rd" id="reads"></div>
+    <div class="card"><h3>Source resistance seen by the ADC <span id="rcap"></span></h3>
+      <svg id="rchart" viewBox="0 0 600 172" role="img" aria-label="Source resistance against stick position, with the datasheet limit"></svg>
+      <div class="verdict-line" id="rverdict" style="margin-top:8px"></div></div>
+  </div></div>
+</section>
+
+<section id="gotchas">
+  <div class="sh"><div class="eyebrow">02 · easy to get wrong</div><h2>Gotchas</h2></div>
+  <div class="gl">
+    <div><b>Which end is high depends on the module</b>The drawing puts GND on the left and 3V3 on the right. A module can be wired the other way, so right might read low. The first reading will tell you.</div>
+    <div><b>The centre is near 2048, not exactly</b>Expect a few tens of counts of offset. Read it once at rest and subtract that in software (my expectation, not measured).</div>
+    <div><b>Do not load the wiper</b>A low resistor from the wiper to GND bends the voltage down (the load control shows it). The ADC pin itself loads it almost not at all.</div>
+    <div><b>A bigger pot is a slower source</b>It draws less current (3.3 V / 10 kΩ = 0.33 mA) but charges the ADC capacitor more slowly. Check the chart against the sampling time.</div>
+    <div><b>The worst spot is the middle</b>Source resistance is p(1 − p)R: zero at both ends, R/4 at the centre. If the centre is fine, every position is fine.</div>
+    <div><b>Power from 3V3</b>The ADC cannot take above 3.3 V (VREF+ is tied to VDDA). A 5 V supply would give up to 5 V at the wiper.</div>
+  </div>
+</section>
+
+<footer>Sources: datasheet DS10693 Table 74 (p.140–141): input range 0 to VREF+, RADC ≤ 6 kΩ, CADC ≤ 7 pF, RAIN limit from Equation 1 (written from memory to match the extracted pieces; check it on p.141) · RM0390 p.349 (ADC input range VREF− to VREF+), p.384 (sampling codes). Simplified: the pot is linear, the supply is exactly 3.3 V, the ADC input draws no steady current, the capacitor starts at the other axis's voltage (the scan order is X, then Y), and the ADCCLK is the planned 22.5 MHz. The 10 kΩ track is my assumption about the module. Which end of the track is high depends on the module and is not known here.</footer>
+</main>
+
+<script src="../shared/theme.js"></script>
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var VCC = 3.3, LSB = VCC / 4096, RADC = 6000, CADC = 7e-12, FADC = 22.5e6, SMPC = [3, 15, 28, 56, 84, 112, 144, 480];
+  var st = { x: 50, y: 50, axis: 'x', R: 10, RL: 0, smp: 3 };
+
+  /* one pot: p = fraction of the track between the wiper and the GND end */
+  function pot(p, Rk, RLk) {
+    var R = Rk * 1000, rb = p * R, rt = (1 - p) * R, rl = RLk > 0 ? RLk * 1000 : Infinity;
+    var par = rl === Infinity ? rb : (rb === 0 ? 0 : rb * rl / (rb + rl));
+    var v = (rt + par) === 0 ? VCC * 0 : VCC * par / (rt + par);
+    var g = (rt === 0 ? Infinity : 1 / rt) + (rb === 0 ? Infinity : 1 / rb) + (rl === Infinity ? 0 : 1 / rl);
+    var rth = g === Infinity ? 0 : 1 / g;
+    return { open: VCC * p, v: v, rb: rb, rt: rt, rth: rth, code: Math.max(0, Math.min(4095, Math.floor(v / LSB + 1e-9))) };
+  }
+  function rainMax(k) { return (k - 0.5) / (FADC * CADC * Math.log(Math.pow(2, 14))) - RADC; }
+  function flim(r) { return r < 0 ? 'none: even 0 Ω fails' : fk(r); }
+  function fv(v) { return v.toFixed(3) + ' V'; }
+  function fk(r) { return r >= 1e6 ? (r / 1e6).toFixed(1) + ' MΩ' : r >= 1000 ? (r / 1000).toFixed(r >= 1e5 ? 0 : 1) + ' kΩ' : r.toFixed(0) + ' Ω'; }
+
+  /* ---------- controls ---------- */
+  function seg(el, items, get, set) {
+    el.innerHTML = '';
+    items.forEach(function (it) {
+      var b = document.createElement('button'); b.textContent = it.label; b.setAttribute('aria-pressed', String(get() === it.value));
+      b.onclick = function () { set(it.value); Array.prototype.forEach.call(el.children, function (c, i) { c.setAttribute('aria-pressed', String(items[i].value === get())); }); render(); };
+      el.appendChild(b);
+    });
+  }
+  seg($('axis'), [{ label: 'X pot', value: 'x' }, { label: 'Y pot', value: 'y' }], function () { return st.axis; }, function (v) { st.axis = v; });
+  seg($('rtot'), [{ label: '1 kΩ', value: 1 }, { label: '10 kΩ', value: 10 }, { label: '100 kΩ', value: 100 }], function () { return st.R; }, function (v) { st.R = v; });
+  seg($('load'), [{ label: 'none', value: 0 }, { label: '100 kΩ', value: 100 }, { label: '10 kΩ', value: 10 }, { label: '1 kΩ', value: 1 }], function () { return st.RL; }, function (v) { st.RL = v; });
+  SMPC.forEach(function (k, i) { var o = document.createElement('option'); o.value = i; o.textContent = ('000' + i.toString(2)).slice(-3) + ' · ' + k + ' cycles'; $('smp').appendChild(o); });
+  $('smp').value = st.smp; $('smp').onchange = function () { st.smp = +this.value; render(); };
+  $('sx').oninput = function () { st.x = +this.value; render(); };
+  $('sy').oninput = function () { st.y = +this.value; render(); };
+  $('centre').onclick = function () { st.x = st.y = 50; render(); };
+
+  /* ---------- pad (top view) ---------- */
+  var PX0 = 46, PW = 250, PY0 = 20;
+  function drawPad() {
+    var kx = PX0 + st.x / 100 * PW, ky = PY0 + (1 - st.y / 100) * PW, dx = (st.x - 50) / 50, dy = (st.y - 50) / 50, s = '', i;
+    s += '<rect class="plate" x="' + PX0 + '" y="' + PY0 + '" width="' + PW + '" height="' + PW + '" rx="6"/>';
+    s += '<line class="grid" x1="' + (PX0 + PW / 2) + '" y1="' + PY0 + '" x2="' + (PX0 + PW / 2) + '" y2="' + (PY0 + PW) + '"/><line class="grid" x1="' + PX0 + '" y1="' + (PY0 + PW / 2) + '" x2="' + (PX0 + PW) + '" y2="' + (PY0 + PW / 2) + '"/>';
+    for (i = 0; i <= 4; i++) {
+      var f = i / 4, xx = PX0 + f * PW, yy = PY0 + (1 - f) * PW;
+      s += '<line class="ln" x1="' + xx + '" y1="' + (PY0 + PW) + '" x2="' + xx + '" y2="' + (PY0 + PW + 5) + '"/><text class="s" x="' + xx + '" y="' + (PY0 + PW + 17) + '" text-anchor="middle">' + (VCC * f).toFixed(2) + '</text>';
+      s += '<line class="ln" x1="' + (PX0 - 5) + '" y1="' + yy + '" x2="' + PX0 + '" y2="' + yy + '"/><text class="s" x="' + (PX0 - 8) + '" y="' + (yy + 3) + '" text-anchor="end">' + (VCC * f).toFixed(1) + '</text>';
+    }
+    s += '<text class="t" x="' + (PX0 + PW / 2) + '" y="' + (PY0 + PW + 31) + '" text-anchor="middle">X pot: VRx (volts)</text>';
+    s += '<text class="t" transform="translate(9 ' + (PY0 + PW / 2) + ') rotate(-90)" text-anchor="middle">Y pot: VRy (volts)</text>';
+    s += '<line class="dash" x1="' + kx + '" y1="' + ky + '" x2="' + kx + '" y2="' + (PY0 + PW) + '"/><line class="dash" x1="' + PX0 + '" y1="' + ky + '" x2="' + kx + '" y2="' + ky + '"/>';
+    s += '<circle class="shadow" cx="' + (kx + dx * 7) + '" cy="' + (ky + 5 - dy * 7) + '" r="15"/>';
+    s += '<circle class="knob" id="knob" cx="' + kx + '" cy="' + ky + '" r="15"/><circle class="dot" cx="' + kx + '" cy="' + ky + '" r="3"/>';
+    $('pad').innerHTML = s;
+  }
+  var dragging = false;
+  function fromEvent(e) {
+    var r = $('pad').getBoundingClientRect(), px = (e.clientX - r.left) / r.width * 320, py = (e.clientY - r.top) / r.height * 330;
+    st.x = Math.round(Math.max(0, Math.min(100, (px - PX0) / PW * 100)));
+    st.y = Math.round(Math.max(0, Math.min(100, (1 - (py - PY0) / PW) * 100)));
+    render();
+  }
+  $('pad').addEventListener('pointerdown', function (e) { dragging = true; $('pad').setPointerCapture(e.pointerId); fromEvent(e); });
+  $('pad').addEventListener('pointermove', function (e) { if (dragging) fromEvent(e); });
+  $('pad').addEventListener('pointerup', function () { dragging = false; });
+  $('pad').addEventListener('keydown', function (e) {
+    var d = { ArrowLeft: [-2, 0], ArrowRight: [2, 0], ArrowUp: [0, 2], ArrowDown: [0, -2] }[e.key];
+    if (!d) return; e.preventDefault();
+    st.x = Math.max(0, Math.min(100, st.x + d[0])); st.y = Math.max(0, Math.min(100, st.y + d[1])); render();
+  });
+
+  /* ---------- the cutaway pot, drawn in oblique view ---------- */
+  var TX = 60, TW = 460;
+  function drawPot() {
+    var p = (st.axis === 'x' ? st.x : st.y) / 100, r = pot(p, st.R, st.RL), s = '', i;
+    var xw = TX + p * TW, xc = xw + 12;
+    // track: front, top and right faces
+    s += '<polygon class="face-t" points="60,146 84,130 544,130 520,146"/><rect class="face-f" x="60" y="146" width="460" height="26"/><polygon class="face-r" points="520,146 544,130 544,156 520,172"/>';
+    s += '<rect class="cap-g" x="46" y="146" width="14" height="26"/><text class="t" x="53" y="188" text-anchor="middle">GND</text>';
+    s += '<rect class="cap-v" x="520" y="146" width="8" height="26"/><text class="t" x="534" y="188" text-anchor="middle" style="fill:var(--ember)">3V3</text>';
+    for (i = 0; i <= 4; i++) { var tx = TX + i / 4 * TW; s += '<line class="ln" x1="' + tx + '" y1="172" x2="' + tx + '" y2="178"/><text class="s" x="' + tx + '" y="200" text-anchor="middle">' + (VCC * i / 4).toFixed(2) + ' V</text>'; }
+    // brackets: the two parts of the track
+    s += '<path class="brk-b" d="M ' + TX + ' 212 V 218 H ' + xw + ' V 212"/><path class="brk-t" d="M ' + xw + ' 212 V 218 H ' + (TX + TW) + ' V 212"/>';
+    s += '<text class="t" x="' + ((TX + xw) / 2) + '" y="232" text-anchor="middle" style="fill:var(--ok)">R bottom ' + fk(r.rb) + '</text>';
+    s += '<text class="t" x="' + ((xw + TX + TW) / 2) + '" y="232" text-anchor="middle" style="fill:var(--ember)">R top ' + fk(r.rt) + '</text>';
+    // wiper
+    s += '<line class="ln" x1="' + xc + '" y1="110" x2="' + xc + '" y2="138"/><circle class="dot" cx="' + xc + '" cy="138" r="3.5"/>';
+    s += '<rect class="wip" x="' + (xc - 20) + '" y="72" width="40" height="38" rx="3"/><text class="s" x="' + xc + '" y="95" text-anchor="middle">wiper</text>';
+    s += '<path class="hot" d="M ' + xc + ' 72 V 30 H 566"/><circle class="dot" cx="566" cy="30" r="4"/><text class="t" x="560" y="22" text-anchor="end">to the VRx pin → PA0</text>';
+    s += '<rect class="face-f" x="' + (xc - 32) + '" y="40" width="64" height="18" rx="3"/><text class="m" x="' + xc + '" y="53" text-anchor="middle">' + fv(r.v) + '</text>';
+    // voltage along the track
+    var y0 = 312, y1 = 252;
+    s += '<text class="s" x="52" y="' + (y0 + 3) + '" text-anchor="end">0 V</text><text class="s" x="52" y="' + (y1 + 3) + '" text-anchor="end">3.3 V</text>';
+    s += '<line class="grid" x1="' + TX + '" y1="' + y0 + '" x2="' + (TX + TW) + '" y2="' + y0 + '"/><line class="grid" x1="' + TX + '" y1="' + y1 + '" x2="' + (TX + TW) + '" y2="' + y1 + '"/>';
+    s += '<line class="dash" x1="' + TX + '" y1="' + y0 + '" x2="' + (TX + TW) + '" y2="' + y1 + '"/>';
+    var pts = [];
+    for (i = 0; i <= 50; i++) { var pp = i / 50; pts.push((TX + pp * TW).toFixed(1) + ',' + (y0 - (y0 - y1) * pot(pp, st.R, st.RL).v / VCC).toFixed(1)); }
+    s += '<polyline class="' + (st.RL > 0 ? 'hot' : 'okl') + '" points="' + pts.join(' ') + '"/>';
+    var my = y0 - (y0 - y1) * r.v / VCC;
+    s += '<line class="dash" x1="' + xw + '" y1="178" x2="' + xw + '" y2="' + my + '"/><circle class="dot" cx="' + xw + '" cy="' + my + '" r="4"/>';
+    s += '<text class="t" x="' + (TX + TW) + '" y="' + (y0 + 14) + '" text-anchor="end">voltage at each wiper position' + (st.RL > 0 ? ' (with the load)' : '') + '</text>';
+    $('pot').innerHTML = s;
+    return r;
+  }
+
+  /* ---------- readouts and the source-resistance chart ---------- */
+  function readCard(name, p) {
+    var r = pot(p, st.R, st.RL), err = r.v - r.open;
+    return '<div class="card"><h3>' + name + ' <span>wiper at ' + (p * 100).toFixed(0) + ' % of the track</span></h3>' +
+      '<div class="big">' + fv(r.v) + ' <small>→ code ' + r.code + '</small></div>' +
+      '<div class="kv"><div><span>signed (code − 2048)</span><b>' + (r.code - 2048 >= 0 ? '+' : '') + (r.code - 2048) + '</b></div>' +
+      '<div><span>ideal, no load</span><b>' + fv(r.open) + '</b></div>' +
+      '<div><span>load pulls it by</span><b>' + (err * 1000).toFixed(0) + ' mV</b></div></div></div>';
+  }
+  function drawR(r) {
+    var k = SMPC[st.smp], lim = rainMax(k), R = st.R * 1000, X0 = 52, X1 = 580, Y0 = 12, Y1 = 128, i, s = '';
+    var peak = 0, pts = [], bad = [];
+    for (i = 0; i <= 100; i++) { var rr = pot(i / 100, st.R, st.RL).rth; if (rr > peak) peak = rr; }
+    var off = lim > peak * 4, ymax = off ? peak * 1.5 : Math.max(peak, lim) * 1.2;
+    function sx(f) { return X0 + f * (X1 - X0); }
+    function sy(v) { return Y1 - (Y1 - Y0) * Math.min(v, ymax) / ymax; }
+    for (i = 0; i <= 100; i++) { var rv = pot(i / 100, st.R, st.RL).rth; pts.push(sx(i / 100).toFixed(1) + ',' + sy(rv).toFixed(1)); if (rv > lim) bad.push(i); }
+    if (bad.length) s += '<rect class="bad-zone" x="' + sx(bad[0] / 100) + '" y="' + Y0 + '" width="' + (sx(bad[bad.length - 1] / 100) - sx(bad[0] / 100)) + '" height="' + (Y1 - Y0) + '"/>';
+    s += '<line class="grid" x1="' + X0 + '" y1="' + Y1 + '" x2="' + X1 + '" y2="' + Y1 + '"/>';
+    s += '<text class="s" x="' + (X0 - 6) + '" y="' + (Y1 + 3) + '" text-anchor="end">0</text><text class="s" x="' + (X0 - 6) + '" y="' + (Y0 + 8) + '" text-anchor="end">' + fk(ymax) + '</text>';
+    if (!off) s += '<line class="dash" x1="' + X0 + '" y1="' + sy(lim) + '" x2="' + X1 + '" y2="' + sy(lim) + '"/><text class="t" x="' + (X1 - 4) + '" y="' + (sy(lim) - 4) + '" text-anchor="end">limit for ' + k + ' cycles: ' + fk(lim) + '</text>';
+    else s += '<text class="t" x="' + (X1 - 4) + '" y="' + (Y0 + 10) + '" text-anchor="end">limit for ' + k + ' cycles: ' + fk(lim) + ' (above this chart)</text>';
+    s += '<polyline class="hot" points="' + pts.join(' ') + '"/>';
+    var p = (st.axis === 'x' ? st.x : st.y) / 100;
+    s += '<line class="dash" x1="' + sx(p) + '" y1="' + Y0 + '" x2="' + sx(p) + '" y2="' + Y1 + '"/><circle class="dot" cx="' + sx(p) + '" cy="' + sy(r.rth) + '" r="4"/>';
+    s += '<text class="s" x="' + X0 + '" y="' + (Y1 + 15) + '">GND end</text><text class="s" x="' + X1 + '" y="' + (Y1 + 15) + '" text-anchor="end">3V3 end</text><text class="t" x="' + ((X0 + X1) / 2) + '" y="' + (Y1 + 15) + '" text-anchor="middle">wiper position</text>';
+    $('rchart').innerHTML = s;
+    $('rcap').textContent = 'ADCCLK 22.5 MHz · RADC 6 kΩ · CADC 7 pF';
+    var v = $('rverdict'), here = r.rth > lim;
+    v.className = 'verdict-line ' + (bad.length ? 'bad' : 'ok');
+    v.innerHTML = (bad.length ? '<b>Too weak for ' + k + ' cycles</b> over the shaded part of the stick travel: the source resistance goes above the datasheet limit, so the capacitor may not settle. Sample longer or use a smaller pot.'
+      : '<b>Fine for ' + k + ' cycles.</b> Even at the worst position the source resistance (' + fk(peak) + ') is below the limit (' + flim(lim) + ').') + ' Here: ' + fk(r.rth) + (here ? ', over the limit.' : '.');
+  }
+  function render() {
+    $('sx').value = st.x; $('sy').value = st.y;
+    drawPad();
+    var r = drawPot();
+    $('reads').innerHTML = readCard('X pot → PA0', st.x / 100) + readCard('Y pot → PA1', st.y / 100);
+    var k = SMPC[st.smp], other = pot((st.axis === 'x' ? st.y : st.x) / 100, st.R, st.RL).v;
+    var tau = (r.rth + RADC) * CADC, ts = k / FADC, errV = (other - r.v) * Math.exp(-ts / tau), errL = errV / LSB;
+    $('chips').innerHTML =
+      '<span class="chip">track current ' + (VCC / (st.R * 1000) * 1000).toFixed(2) + ' mA</span>' +
+      '<span class="chip">R source here ' + fk(r.rth) + '</span>' +
+      '<span class="chip">τ = ' + (tau * 1e9).toFixed(0) + ' ns</span>' +
+      '<span class="chip ' + (Math.abs(errL) < 0.5 ? 'ok' : 'bad') + '">settling error ' + errL.toFixed(1) + ' steps</span>';
+    drawR(r);
+  }
+  render();
+  window.JV = { pot: pot, st: st, render: render, rainMax: rainMax };
+})();
+</script>
+</body>
+</html>

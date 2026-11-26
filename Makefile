@@ -31,7 +31,7 @@ PROGRAMS := $(notdir $(basename $(wildcard programs/*.c))) \
             $(patsubst programs/%/main.c,%,$(wildcard programs/*/main.c))
 EXAMPLES := $(notdir $(basename $(wildcard examples/*.c)))
 
-.PHONY: all programs flash monitor clean examples example program $(PROGRAMS)
+.PHONY: all programs flash monitor viz-on viz-off clean examples example program $(PROGRAMS)
 
 all: programs
 
@@ -75,6 +75,23 @@ MONITOR_PORT ?= $(firstword $(wildcard /dev/tty.usbmodem*))
 monitor:
 	@test -n "$(MONITOR_PORT)" || { echo "no /dev/tty.usbmodem* found: is the Nucleo plugged in?"; exit 1; }
 	@tio -b 115200 $(MONITOR_PORT); rc=$$?; stty sane 2>/dev/null; exit $$rc
+
+# Lesson pages in the browser: make viz-on / make viz-off
+# Local only (127.0.0.1). Override the port with VIZ_PORT=...
+VIZ_PORT ?= 8765
+VIZ_ARGS := $(VIZ_PORT) --bind 127.0.0.1 --directory visualizations
+viz-on:
+	@if lsof -nP -iTCP:$(VIZ_PORT) -sTCP:LISTEN >/dev/null; then \
+		echo "port $(VIZ_PORT) is already in use (viz already on?): http://localhost:$(VIZ_PORT)/"; \
+	else \
+		nohup python3 -m http.server $(VIZ_ARGS) >/dev/null 2>&1 & \
+		echo "viz on: http://localhost:$(VIZ_PORT)/"; \
+	fi
+
+# The [h] keeps the pattern from matching this recipe's own shell.
+viz-off:
+	@pkill -f "[h]ttp.server $(VIZ_ARGS)" \
+		&& echo "viz off" || echo "viz was not running"
 
 # Generate assembly for one example at every -O level: make example NAME=regs
 example: example-$(NAME)

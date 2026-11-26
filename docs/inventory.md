@@ -28,15 +28,15 @@ before wiring, and read the part's datasheet (save it in `~/Books/Hardware-and-S
 | Servo motor | PWM, 50 Hz | hobby servo | TIM PWM at 50 Hz; later a chute-release actuator |
 | Relay module | 1 input | | GPIO switching (mind the supply) |
 | Flame sensor, water sensor, KY-038 sound sensor | analogue and digital outputs | | ADC practice, ADC + DMA |
-| Joystick module | 2 analogue axes + button | | ADC, two channels |
 | 4x4 keypad | 8 matrix lines | | GPIO matrix scan with a timer interrupt |
 
 ## Working (verified on the board)
 
 | Item | Result |
 |------|--------|
-| 74HC595N (TI SN74HC595) | drives a one-digit common-cathode 7-segment display over SPI (`programs/sr595`); QH' read-back matches |
+| 74HC595N (TI SN74HC595) | drives a one-digit common-cathode 7-segment display over SPI (`programs/sr595`); QH' read-back matches. Through QH' it works at 2.8 MHz or slower and fails at 5.6 MHz and above on our wiring (`programs/dma_spi`, `chain`); we run it at 351 kHz |
 | One-digit 7-segment display, common cathode | segments a to g and dp work through 330 ohm resistors |
+| Joystick module | two potentiometers, powered from 3V3, on A0 and A1 through ADC1 with DMA (`programs/adc_dma`): centre about 2037 / 2063, ends reach 3 to 4093 on the axes tried |
 
 ## Known faulty
 

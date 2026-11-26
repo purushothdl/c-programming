@@ -97,6 +97,16 @@
 </section>
 
 <section class="group">
+  <h2>ADC <span>adc/</span></h2>
+  <div class="list">
+    <a class="item" href="adc/how-adc-works.html"><b>How an ADC reads a voltage</b><p>From your hand on the stick to the number in ADC_DR: a clean reading and two failures (sample too short, joystick on 5 V), then a lab with the sampling capacitor, the 12 trials and the ADC clock.</p><span class="src">RM0390 §13, datasheet Table 74 · concept</span><span class="st new">new style</span></a>
+    <a class="item" href="adc/joystick-voltage.html"><b>Joystick: position to voltage</b><p>Drag the stick and watch one pot in cutaway: the wiper slides on the track, the two halves of the resistor split the 3.3 V, and the ADC sees the result. Change the track resistance, add a load, or shorten the sampling time.</p><span class="src">datasheet Table 74 · RM0390 p.349, p.384 · concept</span><span class="st new">new style</span></a>
+    <a class="item" href="adc/joystick-dma-visual.html"><b>ADC1 + DMA2: Joystick to Ring Buffer (Visual Workbench)</b><p>Interactive 4-stage pipeline: drag a 2D joystick, watch ADC1 scan X &amp; Y, see DMA2 fill the double-buffered ring, and compare the CPU's live reconstructed dot against the real stick.</p><span class="src">RM0390 §13 · Table 29 · SVD</span><span class="st new">visual</span></a>
+    <a class="item" href="adc/adc1-joystick-dma.html"><b>ADC1 + DMA on the joystick</b><p>The wiring, a builder for the six registers with cross-register rules, and a ring buffer that replays the mistakes: DDS off, SCAN off, CIRC off, no DMA, ADC started before DMA.</p><span class="src">RM0390 p.358, p.364, p.379-390, p.204 · planned program</span><span class="st new">new style</span></a>
+  </div>
+</section>
+
+<section class="group">
   <h2>OS and runtimes <span>os/</span></h2>
   <div class="list">
     <a class="item" href="os/go-scheduler.html"><b>Go scheduler</b><p>Goroutines on OS threads: spawn, channel block, blocking system call, work stealing and a spin loop. Then what a switch costs, measured.</p><span class="src">Go runtime proc.go · go1.26.5</span><span class="st new">new style</span></a>
