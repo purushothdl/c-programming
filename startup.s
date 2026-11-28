@@ -39,6 +39,10 @@
 .word Default_Handler
 .endr
 .word TIM5_IRQHandler        /* 0x108 TIM5 (IRQ 50) */
+.rept 5                      /* 0x10C..0x11C  IRQ 51..55 (no handler yet) */
+.word Default_Handler
+.endr
+.word DMA2_Stream0_IRQHandler /* 0x120 DMA2 stream 0 (IRQ 56) */
 
 .section .text.Reset_Handler, "ax", %progbits
 .thumb_func
@@ -95,6 +99,9 @@ Default_Handler:
 
 .weak TIM5_IRQHandler
 .thumb_set TIM5_IRQHandler, Default_Handler
+
+.weak DMA2_Stream0_IRQHandler
+.thumb_set DMA2_Stream0_IRQHandler, Default_Handler
 
 /* Only programs that need fault reports define HardFault_Handler. */
 .weak HardFault_Handler
