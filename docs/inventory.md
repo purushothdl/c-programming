@@ -37,13 +37,13 @@ before wiring, and read the part's datasheet (save it in `~/Books/Hardware-and-S
 | 74HC595N (TI SN74HC595) | drives a one-digit common-cathode 7-segment display over SPI (`programs/sr595`); QH' read-back matches. Through QH' it works at 2.8 MHz or slower and fails at 5.6 MHz and above on our wiring (`programs/dma_spi`, `chain`); we run it at 351 kHz |
 | One-digit 7-segment display, common cathode | segments a to g and dp work through 330 ohm resistors |
 | Joystick module | two potentiometers, powered from 3V3, on A0 and A1 through ADC1 with DMA (`programs/adc_dma`): centre about 2037 / 2063, ends reach 3 to 4093 on the axes tried |
+| MPU-6500 modules x2 (Robu, 2026-11) | both answer `WHO_AM_I = 0x70` over SPI (`programs/imu_whoami`, reported 2026-11-28) with the module tilted. Headers still to be soldered; sensor data not read yet. The earlier "dead" verdict was an unsoldered header |
 
 ## Known faulty
 
 | Item | Result |
 |------|--------|
-| MPU6500 module (Robu, 2026-11) | SPI `WHO_AM_I` reads `0x00`; I2C scan finds nothing. Likely dead. Driver `lib/devices/mpu6500.c` and `programs/imu_whoami` are ready for a replacement |
-| RC522 module | works only while pressed into the breadboard; contact or power fault, not fully explained |
+| RC522 module | works only while pressed into the breadboard; contact or power fault, not fully explained; check whether its header is soldered |
 
 ## Safety notes
 

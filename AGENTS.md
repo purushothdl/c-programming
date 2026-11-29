@@ -53,6 +53,10 @@ to find the chapter/section/table. Do not dump full TOCs into context; query on 
 - Off-board components (e.g. the MFRC522 reader, the MF1S50 tag, the MPU-6500) come from their own datasheet in `Components/`. Their registers are not in the SVD; do not look them up there.
 - For prose/sequences beyond the SVD (clock tree, AF mapping, programming steps), consult the reference manual via `pdf-mcp` — see `docs/contents.md` for the doc index.
 
+## Linux box (codex, a Redmi Y2 phone)
+
+A separate ARM64 Linux dev machine, not the STM32 board. Reach it with `ssh codex` (Rex host `codex`). Its docs and scripts are in `../codex/`: read `../codex/AGENTS.md` before doing anything with it. `sudo` needs the owner's password; ask before installing, changing or rebooting anything; never flash or relock it.
+
 ## Skills
 
 - To write a program or module (or when given a "what to do next" brief), follow `.claude/skills/write-module/SKILL.md`.
