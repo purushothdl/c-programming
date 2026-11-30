@@ -29,9 +29,10 @@
 .word SysTick_Handler        /* 0x3C  SysTick (exception 15) */
 
 /* Peripheral IRQs: exception number = IRQ + 16, so IRQ n lives at 0x40 + 4n. */
-.rept 38                     /* 0x40..0xD4  IRQ 0..37 (no handler yet) */
+.rept 37                     /* 0x40..0xD0  IRQ 0..36 (no handler yet) */
 .word Default_Handler
 .endr
+.word USART1_IRQHandler      /* 0xD4  USART1 (IRQ 37) */
 .word USART2_IRQHandler      /* 0xD8  USART2 (IRQ 38) */
 .word Default_Handler        /* 0xDC  IRQ 39 (no handler yet) */
 .word EXTI15_10_IRQHandler   /* 0xE0  EXTI15_10 (IRQ 40) */
@@ -43,6 +44,8 @@
 .word Default_Handler
 .endr
 .word DMA2_Stream0_IRQHandler /* 0x120 DMA2 stream 0 (IRQ 56) */
+.word Default_Handler        /* 0x124 IRQ 57 (no handler yet) */
+.word DMA2_Stream2_IRQHandler /* 0x128 DMA2 stream 2 (IRQ 58) */
 
 .section .text.Reset_Handler, "ax", %progbits
 .thumb_func
@@ -102,6 +105,12 @@ Default_Handler:
 
 .weak DMA2_Stream0_IRQHandler
 .thumb_set DMA2_Stream0_IRQHandler, Default_Handler
+
+.weak USART1_IRQHandler
+.thumb_set USART1_IRQHandler, Default_Handler
+
+.weak DMA2_Stream2_IRQHandler
+.thumb_set DMA2_Stream2_IRQHandler, Default_Handler
 
 /* Only programs that need fault reports define HardFault_Handler. */
 .weak HardFault_Handler
