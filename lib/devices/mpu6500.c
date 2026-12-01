@@ -2,8 +2,6 @@
 #include "mpu6500.h"
 #include "spi.h"
 
-#define ADDR_READ           0x80u
-
 /* PWR_MGMT_1 (p.41) and SIGNAL_PATH_RESET (p.39) */
 #define DEVICE_RESET        0x80u
 #define PATH_RESET_ALL      0x07u               /* GYRO_RST | ACCEL_RST | TEMP_RST */
@@ -13,7 +11,7 @@
 uint8_t mpu6500_read(uint8_t reg)
 {
     spi_cs_low();
-    (void)spi_xfer((uint8_t)(ADDR_READ | reg));
+    (void)spi_xfer((uint8_t)(MPU6500_ADDR_READ | reg));
     uint8_t value = spi_xfer(0x00u);
     spi_cs_high();
     return value;
@@ -22,7 +20,7 @@ uint8_t mpu6500_read(uint8_t reg)
 void mpu6500_read_burst(uint8_t reg, uint8_t *buf, uint32_t len)
 {
     spi_cs_low();
-    (void)spi_xfer((uint8_t)(ADDR_READ | reg));
+    (void)spi_xfer((uint8_t)(MPU6500_ADDR_READ | reg));
     for (uint32_t i = 0u; i < len; i++) {
         buf[i] = spi_xfer(0x00u);           /* the byte sent only makes the clock */
     }

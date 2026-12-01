@@ -16,6 +16,7 @@
 #define MPU6500_REG_WHO_AM_I            0x75u   /* 117, reads 0x70 */
 
 #define MPU6500_WHO_AM_I_VALUE          0x70u
+#define MPU6500_ADDR_READ               0x80u   /* bit 7 of the address byte */
 
 /* Registers 59-72 (register map p.31-34): accel X Y Z, temperature, gyro X Y Z,
    each two bytes, high byte first. */

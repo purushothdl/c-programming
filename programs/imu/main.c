@@ -1,7 +1,9 @@
 #include "stm32f4xx.h"
 #include "clock.h"
 #include "cli.h"
+#include "cycles.h"
 #include "delay.h"
+#include "dma.h"
 #include "fmt.h"
 #include "mpu6500.h"
 #include "spi.h"
@@ -24,6 +26,8 @@
  *   whoami         read register 117: 0x70 = MPU-6500
  *   sample         read all measurements in one burst; print bytes, counts, units
  *   watch          one line of units about 5 times a second; any key stops
+ *   dma            one sample like `sample`, with DMA moving the bytes
+ *   time           time one polled read and one DMA read
  *   reset          the SPI reset sequence (about 200 ms), then SPI-only mode
  *   read <reg>     read any register (0-0x7F)
  *   write <reg> <value>
@@ -46,7 +50,30 @@
 
 #define WATCH_PAUSE_MS  200u                    /* between lines, so about 5 a second */
 
+/* A DMA read is one address byte and the sample: 15 bytes each way. rx[0]
+   arrives while the address goes out and means nothing, so the data starts at
+   rx[1]. */
+#define DMA_LEN         (1u + MPU6500_SAMPLE_LEN)
+#define DMA_POLL_LIMIT  1000000u                /* bounds a stuck wait: far above one read */
+#define DRAIN_MS        5u                      /* lets the command's echo leave the UART first */
+
+/* SPI1_RX is DMA2 stream 0 and SPI1_TX is stream 3, both channel 3 (RM0390
+   Table 29, p.204). Bytes on both sides, memory address goes up. */
+#define SPI1_CHANNEL    (DMA_SxCR_CHSEL_0 | DMA_SxCR_CHSEL_1)
+#define RX_CONFIG       (SPI1_CHANNEL | DMA_SxCR_MINC)                  /* DIR 00 */
+#define TX_CONFIG       (SPI1_CHANNEL | DMA_SxCR_MINC | DMA_SxCR_DIR_0) /* memory to SPI */
+#define RX_FLAGS        (DMA_LIFCR_CTCIF0 | DMA_LIFCR_CHTIF0 | DMA_LIFCR_CTEIF0 | \
+                         DMA_LIFCR_CDMEIF0 | DMA_LIFCR_CFEIF0)
+#define TX_FLAGS        (DMA_LIFCR_CTCIF3 | DMA_LIFCR_CHTIF3 | DMA_LIFCR_CTEIF3 | \
+                         DMA_LIFCR_CDMEIF3 | DMA_LIFCR_CFEIF3)
+#define DMA_ERRORS      (DMA_LISR_TEIF0 | DMA_LISR_DMEIF0 | DMA_LISR_TEIF3 | DMA_LISR_DMEIF3)
+
 static uint32_t g_br = SPI_BR_SLOWEST;
+
+/* DMA's buffers: from dma_read_start() until dma_read_finish() returns, the CPU
+   leaves both alone. */
+static uint8_t g_dma_tx[DMA_LEN];           /* address byte, then zeros that only make the clock */
+static uint8_t g_dma_rx[DMA_LEN];
 
 static void cmd_whoami(char *args[])
 {
@@ -62,6 +89,73 @@ static void cmd_whoami(char *args[])
     } else {
         uart_puts("  a different chip id (this module may not be an MPU-6500)\r\n");
     }
+}
+
+/* ---------- reading by DMA ---------- */
+
+/* Starts a read of one sample and returns while the bytes are still moving.
+   Chip select goes low here and stays low until dma_read_finish(). */
+static void dma_read_start(void)
+{
+    g_dma_tx[0] = (uint8_t)(MPU6500_ADDR_READ | MPU6500_REG_ACCEL_XOUT_H);
+
+    while ((SPI1->SR & SPI_SR_BSY) != 0u) {
+    }
+    SPI1->CR1 &= ~SPI_CR1_SPE;              /* SPE goes last (RM0390 p.840) */
+
+    dma_stream_stop(DMA2_Stream0);
+    dma_stream_stop(DMA2_Stream3);
+    DMA2->LIFCR = RX_FLAGS | TX_FLAGS;      /* an old TCIF0 would end the wait at once */
+
+    DMA2_Stream0->PAR = (uint32_t)&SPI1->DR;
+    DMA2_Stream0->M0AR = (uint32_t)g_dma_rx;
+    DMA2_Stream0->NDTR = DMA_LEN;
+    DMA2_Stream0->FCR = 0u;                 /* direct mode */
+    DMA2_Stream0->CR = RX_CONFIG;
+
+    DMA2_Stream3->PAR = (uint32_t)&SPI1->DR;
+    DMA2_Stream3->M0AR = (uint32_t)g_dma_tx;
+    DMA2_Stream3->NDTR = DMA_LEN;
+    DMA2_Stream3->FCR = 0u;
+    DMA2_Stream3->CR = TX_CONFIG;
+
+    spi_cs_low();
+    __DMB();                                /* g_dma_tx is written before DMA may read it */
+
+    /* the manual's order (p.840): receive side ready before anything is sent */
+    SPI1->CR2 |= SPI_CR2_RXDMAEN;
+    DMA2_Stream0->CR = RX_CONFIG | DMA_SxCR_EN;
+    DMA2_Stream3->CR = TX_CONFIG | DMA_SxCR_EN;
+    SPI1->CR2 |= SPI_CR2_TXDMAEN;
+    SPI1->CR1 |= SPI_CR1_SPE;               /* the bytes start to move */
+}
+
+/* Waits until all received bytes are in g_dma_rx, ends the transfer and gives
+   SPI1 back to the polled driver. Returns 0 on a DMA error or a timeout. */
+static int dma_read_finish(void)
+{
+    int ok = 0;
+
+    for (uint32_t i = 0u; i < DMA_POLL_LIMIT; i++) {
+        uint32_t flags = DMA2->LISR;
+
+        if ((flags & DMA_ERRORS) != 0u) {
+            break;
+        }
+        if ((flags & DMA_LISR_TCIF0) != 0u) {     /* receive complete: the later one */
+            ok = 1;
+            break;
+        }
+    }
+    __DMB();                                /* g_dma_rx is read only after DMA is seen complete */
+
+    spi_cs_high();                          /* waits for SPI to be idle first */
+    SPI1->CR2 &= ~(SPI_CR2_TXDMAEN | SPI_CR2_RXDMAEN);
+    dma_stream_stop(DMA2_Stream0);          /* already off, unless the read failed */
+    dma_stream_stop(DMA2_Stream3);
+    (void)SPI1->DR;                         /* DR then SR: nothing stale is left for a */
+    (void)SPI1->SR;                         /* polled read, even after a failure */
+    return ok;
 }
 
 /* ---------- decoding: the only place that knows the bytes and the scales ---------- */
@@ -192,6 +286,72 @@ static void cmd_watch(char *args[])
     (void)uart_rx_pop();                    /* the key that stopped it */
 }
 
+static void cmd_dma(char *args[])
+{
+    imu_values_t values;
+    (void)args;
+
+    dma_read_start();
+    if (!dma_read_finish()) {
+        uart_puts("DMA read failed (error flag or timeout)\r\n");
+        return;
+    }
+    decode(&g_dma_rx[1], &values);
+
+    print_bytes(uart_putc, &g_dma_rx[1], MPU6500_SAMPLE_LEN, MPU6500_SAMPLE_LEN);
+    print_long(&values);
+}
+
+/* ---------- timing ---------- */
+
+/* "  label 12.3 us" from a count of CPU cycles. */
+static void print_time(const char *label, uint32_t cycles)
+{
+    uart_puts(label);
+    print_tenths((int32_t)(cycles * 10u / (clock_sysclk_hz() / 1000000u)));
+    uart_puts(" us\r\n");
+}
+
+/* Times both ways of reading one sample. Nothing is printed until both are
+   done: the UART's interrupts would add to the times. */
+static void cmd_time(char *args[])
+{
+    uint8_t buf[MPU6500_SAMPLE_LEN];
+    uint32_t passes = 0u;
+    (void)args;
+
+    delay_ms(DRAIN_MS);
+    cycles_start();                         /* after delay_ms, which stops SysTick */
+
+    /* polled: the CPU is inside the call from the first byte to the last */
+    uint32_t t0 = cycles_now();
+    mpu6500_read_burst(MPU6500_REG_ACCEL_XOUT_H, buf, MPU6500_SAMPLE_LEN);
+    uint32_t polled = cycles_since(t0);
+
+    /* DMA: busy in start, free while the bytes move, busy again in finish */
+    t0 = cycles_now();
+    dma_read_start();
+    uint32_t started = cycles_since(t0);
+    while ((DMA2->LISR & (DMA_LISR_TCIF0 | DMA_ERRORS)) == 0u && passes < DMA_POLL_LIMIT) {
+        passes++;                           /* stands for other work the CPU could do */
+    }
+    uint32_t arrived = cycles_since(t0);
+    int ok = dma_read_finish();
+    uint32_t total = cycles_since(t0);
+
+    if (!ok) {
+        uart_puts("DMA read failed (error flag or timeout)\r\n");
+        return;
+    }
+    print_time("polled read, CPU busy throughout   ", polled);
+    print_time("DMA read, total                    ", total);
+    print_time("  start (CPU busy)                 ", started);
+    print_time("  bytes moving (CPU free)          ", arrived - started);
+    print_time("  finish (CPU busy)                ", total - arrived);
+    cli_print_num("  loop passes while free           ", passes);
+    uart_puts("\r\n");
+}
+
 static void cmd_reset(char *args[])
 {
     (void)args;
@@ -251,6 +411,8 @@ static const cli_cmd_t g_commands[] = {
     { "whoami", 0u, "whoami",              cmd_whoami },
     { "sample", 0u, "sample",              cmd_sample },
     { "watch",  0u, "watch",               cmd_watch },
+    { "dma",    0u, "dma",                 cmd_dma },
+    { "time",   0u, "time",                cmd_time },
     { "reset",  0u, "reset",               cmd_reset },
     { "read",   1u, "read <reg>",          cmd_read },
     { "write",  2u, "write <reg> <value>", cmd_write },
@@ -262,6 +424,8 @@ int main(void)
     clock_init();
     uart_init();
     spi_init(g_br, IMU_SPI_MODE);
+    RCC->AHB1ENR |= RCC_AHB1ENR_DMA2EN;
+    (void)RCC->AHB1ENR;                     /* let the clock enable settle */
     delay_ms(POWER_UP_MS);
     mpu6500_reset();
     uart_puts("\r\nMPU-6500 reset done\r\n");
