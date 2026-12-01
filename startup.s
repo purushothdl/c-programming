@@ -29,7 +29,11 @@
 .word SysTick_Handler        /* 0x3C  SysTick (exception 15) */
 
 /* Peripheral IRQs: exception number = IRQ + 16, so IRQ n lives at 0x40 + 4n. */
-.rept 37                     /* 0x40..0xD0  IRQ 0..36 (no handler yet) */
+.rept 29                     /* 0x40..0xB0  IRQ 0..28 (no handler yet) */
+.word Default_Handler
+.endr
+.word TIM3_IRQHandler        /* 0xB4  TIM3 (IRQ 29) */
+.rept 7                      /* 0xB8..0xD0  IRQ 30..36 (no handler yet) */
 .word Default_Handler
 .endr
 .word USART1_IRQHandler      /* 0xD4  USART1 (IRQ 37) */
@@ -105,6 +109,9 @@ Default_Handler:
 
 .weak DMA2_Stream0_IRQHandler
 .thumb_set DMA2_Stream0_IRQHandler, Default_Handler
+
+.weak TIM3_IRQHandler
+.thumb_set TIM3_IRQHandler, Default_Handler
 
 .weak USART1_IRQHandler
 .thumb_set USART1_IRQHandler, Default_Handler
