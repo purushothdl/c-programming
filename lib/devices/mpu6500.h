@@ -9,6 +9,7 @@
  * (product spec 6.5 p.34). SCLK max 1 MHz (Table 7 p.16), so use BR 6 or 7.
  * Register numbers are from the register map (RM-MPU-6500A-00).
  */
+#define MPU6500_REG_ACCEL_XOUT_H        0x3Bu   /* 59, first of the data registers */
 #define MPU6500_REG_SIGNAL_PATH_RESET   0x68u   /* 104 */
 #define MPU6500_REG_USER_CTRL           0x6Au   /* 106 */
 #define MPU6500_REG_PWR_MGMT_1          0x6Bu   /* 107 */
@@ -16,8 +17,16 @@
 
 #define MPU6500_WHO_AM_I_VALUE          0x70u
 
+/* Registers 59-72 (register map p.31-34): accel X Y Z, temperature, gyro X Y Z,
+   each two bytes, high byte first. */
+#define MPU6500_SAMPLE_LEN              14u
+
 uint8_t mpu6500_read(uint8_t reg);
 void mpu6500_write(uint8_t reg, uint8_t value);
+
+/* Burst read (product spec p.34): len bytes from reg onwards, with chip select
+   low the whole time. */
+void mpu6500_read_burst(uint8_t reg, uint8_t *buf, uint32_t len);
 
 /* Reset sequence for SPI (register map p.42), then SPI-only mode (p.40).
    Takes about 200 ms. */

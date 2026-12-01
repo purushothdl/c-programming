@@ -19,6 +19,16 @@ uint8_t mpu6500_read(uint8_t reg)
     return value;
 }
 
+void mpu6500_read_burst(uint8_t reg, uint8_t *buf, uint32_t len)
+{
+    spi_cs_low();
+    (void)spi_xfer((uint8_t)(ADDR_READ | reg));
+    for (uint32_t i = 0u; i < len; i++) {
+        buf[i] = spi_xfer(0x00u);           /* the byte sent only makes the clock */
+    }
+    spi_cs_high();
+}
+
 void mpu6500_write(uint8_t reg, uint8_t value)
 {
     spi_cs_low();
