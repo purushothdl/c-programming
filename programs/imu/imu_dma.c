@@ -1,5 +1,6 @@
 #include "stm32f4xx.h"
 #include "clock.h"
+#include "cycles.h"
 #include "dma.h"
 #include "imu_dma.h"
 #include "spi.h"
@@ -37,6 +38,13 @@ static volatile imu_sample_t g_latest;      /* writer: the DMA interrupt */
 static volatile int g_busy;                 /* a timed read is running: SPI1 is taken */
 static volatile uint32_t g_skipped;         /* timer beats that found g_busy set */
 static volatile uint32_t g_failed;          /* reads that ended with an error */
+
+/* Times, in CPU cycles. Written by the two handlers (same priority, so one at a
+   time); read by others only after the stream has stopped. */
+static imu_stream_stats_t g_stats;
+static volatile uint32_t g_beats;
+static uint32_t g_beat_time;                /* when the last TIM3 handler ran */
+static uint32_t g_read_began;               /* when the running read was started */
 
 /* ---------- one read ---------- */
 
@@ -137,15 +145,44 @@ int imu_dma_finish(void)
    These interrupts are on only between imu_stream_start() and imu_stream_stop(),
    and stop() returns only after they are off and no read is running. */
 
+static void span_clear(imu_span_t *s)
+{
+    s->count = 0u;
+    s->min = 0xFFFFFFFFu;
+    s->max = 0u;
+    s->sum = 0u;
+}
+
+static void span_add(imu_span_t *s, uint32_t cycles)
+{
+    s->count++;
+    s->sum += cycles;
+    if (cycles < s->min) {
+        s->min = cycles;
+    }
+    if (cycles > s->max) {
+        s->max = cycles;
+    }
+}
+
 void TIM3_IRQHandler(void)
 {
+    uint32_t now = cycles_now();            /* first, before any other work */
+
     TIM3->SR = ~TIM_SR_UIF;                 /* write 0 clears; the 1s change nothing */
+
+    if (g_beats != 0u) {
+        span_add(&g_stats.period, (g_beat_time - now) & CYCLES_MASK);   /* counts down */
+    }
+    g_beat_time = now;
+    g_beats++;
 
     if (g_busy) {
         g_skipped++;                        /* starting now would cut the running read off */
         return;
     }
     g_busy = 1;
+    g_read_began = now;
     dma_read_start(RX_IRQS);
 }
 
@@ -156,6 +193,7 @@ void DMA2_Stream0_IRQHandler(void)
             g_latest.bytes[i] = g_dma_rx[1u + i];
         }
         g_latest.number++;
+        span_add(&g_stats.ready, cycles_since(g_read_began));
     } else {
         g_failed++;
     }
@@ -180,6 +218,10 @@ void imu_stream_start(uint32_t hz)
     g_busy = 0;
     g_skipped = 0u;
     g_failed = 0u;
+    g_beats = 0u;
+    span_clear(&g_stats.period);
+    span_clear(&g_stats.ready);
+    cycles_start();
 
     RCC->APB1ENR |= RCC_APB1ENR_TIM3EN;
     (void)RCC->APB1ENR;
@@ -196,6 +238,7 @@ void imu_stream_start(uint32_t hz)
     NVIC_ClearPendingIRQ(TIM3_IRQn);
     NVIC_EnableIRQ(DMA2_Stream0_IRQn);      /* the finisher is ready first */
     NVIC_EnableIRQ(TIM3_IRQn);
+    
     TIM3->CR1 = TIM_CR1_CEN;                /* the beat starts */
 }
 
@@ -228,4 +271,15 @@ uint32_t imu_stream_skipped(void)
 uint32_t imu_stream_failed(void)
 {
     return g_failed;
+}
+
+uint32_t imu_stream_beats(void)
+{
+    return g_beats;
+}
+
+const imu_stream_stats_t *imu_stream_stats(void)
+{
+    g_stats.beats = g_beats;
+    return &g_stats;
 }

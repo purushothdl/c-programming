@@ -31,6 +31,7 @@
  *   time           time one polled read and one DMA read
  *   stream <hz>    read at a fixed rate: TIM3 starts each read, the DMA
  *                  interrupt finishes it; any key stops
+ *   stats <hz>     the same for 2 s without printing, then the counts and times
  *   reset          the SPI reset sequence (about 200 ms), then SPI-only mode
  *   read <reg>     read any register (0-0x7F)
  *   write <reg> <value>
@@ -53,6 +54,7 @@
 #define DRAIN_MS        5u                      /* lets the command's echo leave the UART first */
 #define TIME_POLL_LIMIT 1000000u                /* bounds the counting loop in `time` */
 #define STREAM_PRINTS   5u                      /* lines per second */
+#define STATS_SECONDS   2u
 
 static uint32_t g_br = SPI_BR_SLOWEST;
 
@@ -211,6 +213,62 @@ static void cmd_stream(char *args[])
     uart_puts("\r\n");
 }
 
+/* "  name   min .. us   avg .. us   max .. us" */
+static void print_span(const char *name, const imu_span_t *s)
+{
+    uint32_t per_us = clock_sysclk_hz() / 1000000u;
+
+    uart_puts(name);
+    if (s->count == 0u) {
+        uart_puts("  nothing measured\r\n");
+        return;
+    }
+    uart_puts("  min ");
+    imu_print_tenths((int32_t)(s->min * 10u / per_us));
+    uart_puts("   avg ");
+    imu_print_tenths((int32_t)(s->sum / s->count * 10u / per_us));
+    uart_puts("   max ");
+    imu_print_tenths((int32_t)(s->max * 10u / per_us));
+    uart_puts(" us\r\n");
+}
+
+static void cmd_stats(char *args[])
+{
+    uint32_t hz;
+
+    if (!parse_u32(args[0], &hz) || hz < IMU_STREAM_MIN_HZ || hz > IMU_STREAM_MAX_HZ) {
+        uart_puts("usage: stats <20-5000>\r\n");
+        return;
+    }
+    cli_print_num("measuring for ", STATS_SECONDS);
+    uart_puts(" s\r\n");
+    delay_ms(DRAIN_MS);                     /* let that line leave the UART */
+
+    imu_stream_start(hz);
+    while (imu_stream_beats() < hz * STATS_SECONDS && uart_rx_empty()) {
+        __WFI();                            /* the timer keeps waking this up */
+    }
+    if (!imu_stream_stop()) {
+        uart_puts("the last read never completed\r\n");
+    }
+    if (!uart_rx_empty()) {
+        (void)uart_rx_pop();                /* a key ended it early */
+    }
+
+    const imu_stream_stats_t *st = imu_stream_stats();
+    imu_sample_t s;
+    imu_stream_latest(&s);
+
+    cli_print_num("timer beats ", st->beats);
+    cli_print_num("   reads ", s.number);
+    cli_print_num("   skipped starts ", imu_stream_skipped());
+    cli_print_num("   failed ", imu_stream_failed());
+    cli_print_num("\r\nexpected between beats ", 1000000u / hz);
+    uart_puts(" us\r\n");
+    print_span("between beats       ", &st->period);
+    print_span("beat to sample ready", &st->ready);
+}
+
 /* ---------- registers and settings ---------- */
 
 static void cmd_reset(char *args[])
@@ -275,6 +333,7 @@ static const cli_cmd_t g_commands[] = {
     { "dma",    0u, "dma",                 cmd_dma },
     { "time",   0u, "time",                cmd_time },
     { "stream", 1u, "stream <hz>",         cmd_stream },
+    { "stats",  1u, "stats <hz>",          cmd_stats },
     { "reset",  0u, "reset",               cmd_reset },
     { "read",   1u, "read <reg>",          cmd_read },
     { "write",  2u, "write <reg> <value>", cmd_write },
