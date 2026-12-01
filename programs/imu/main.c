@@ -64,13 +64,35 @@ static void cmd_whoami(char *args[])
     }
 }
 
-/* ---------- one sample ---------- */
+/* ---------- decoding: the only place that knows the bytes and the scales ---------- */
+
+typedef struct {
+    int32_t accel_raw[3];                   /* X, Y, Z in counts */
+    int32_t gyro_raw[3];
+    int32_t accel_mg[3];                    /* 1000 mg = 1 g */
+    int32_t gyro_tenths[3];                 /* tenths of a deg/s: -57 is -5.7 */
+} imu_values_t;
 
 /* Two bytes, high first, make one signed (two's complement) value. */
 static int32_t join(const uint8_t *p)
 {
     return (int16_t)(((uint16_t)p[0] << 8) | p[1]);
 }
+
+/* b holds registers 59-72: accel at 0, temperature at 6 (skipped), gyro at 8. */
+static void decode(const uint8_t *b, imu_values_t *v)
+{
+    for (uint32_t i = 0u; i < 3u; i++) {
+        v->accel_raw[i] = join(&b[2u * i]);
+        v->gyro_raw[i] = join(&b[8u + 2u * i]);
+        v->accel_mg[i] = v->accel_raw[i] * 1000 / ACCEL_PER_G;
+        v->gyro_tenths[i] = v->gyro_raw[i] * 10 / GYRO_PER_DPS;
+    }
+}
+
+/* ---------- printing values ---------- */
+
+static const char AXIS[] = "XYZ";
 
 static void print_signed(int32_t v)
 {
@@ -93,96 +115,78 @@ static void print_tenths(int32_t v)
     uart_putc((char)('0' + (uint32_t)v % 10u));
 }
 
-/* p points at the six bytes X, Y, Z of one sensor. */
-static void print_accel(const uint8_t *p)
+/* "accel X  raw 348  = " */
+static void print_row_start(const char *sensor, uint32_t axis, int32_t raw)
 {
-    static const char axis[] = "XYZ";
-
-    for (uint32_t i = 0u; i < 3u; i++) {
-        int32_t raw = join(&p[2u * i]);
-
-        uart_puts("accel ");
-        uart_putc(axis[i]);
-        uart_puts("  raw ");
-        print_signed(raw);
-        uart_puts("  = ");
-        print_signed(raw * 1000 / ACCEL_PER_G);
-        uart_puts(" mg\r\n");               /* 1000 mg = 1 g */
-    }
+    uart_puts(sensor);
+    uart_putc(AXIS[axis]);
+    uart_puts("  raw ");
+    print_signed(raw);
+    uart_puts("  = ");
 }
 
-static void print_gyro(const uint8_t *p)
+/* One line per axis, with counts and units. */
+static void print_long(const imu_values_t *v)
 {
-    static const char axis[] = "XYZ";
-
     for (uint32_t i = 0u; i < 3u; i++) {
-        int32_t raw = join(&p[2u * i]);
-
-        uart_puts("gyro  ");
-        uart_putc(axis[i]);
-        uart_puts("  raw ");
-        print_signed(raw);
-        uart_puts("  = ");
-        print_tenths(raw * 10 / GYRO_PER_DPS);
+        print_row_start("accel ", i, v->accel_raw[i]);
+        print_signed(v->accel_mg[i]);
+        uart_puts(" mg\r\n");
+    }
+    for (uint32_t i = 0u; i < 3u; i++) {
+        print_row_start("gyro  ", i, v->gyro_raw[i]);
+        print_tenths(v->gyro_tenths[i]);
         uart_puts(" deg/s\r\n");
     }
 }
 
+/* " X ..  Y ..  Z .." with each number printed by print_value. */
+static void print_xyz(const int32_t *xyz, void (*print_value)(int32_t))
+{
+    for (uint32_t i = 0u; i < 3u; i++) {
+        uart_putc(' ');
+        uart_putc(AXIS[i]);
+        uart_putc(' ');
+        print_value(xyz[i]);
+    }
+}
+
+/* Everything on one line, units only. */
+static void print_short(const imu_values_t *v)
+{
+    uart_puts("accel mg");
+    print_xyz(v->accel_mg, print_signed);
+    uart_puts("   |   gyro deg/s");
+    print_xyz(v->gyro_tenths, print_tenths);
+    uart_puts("\r\n");
+}
+
+/* ---------- reading commands ---------- */
+
 static void cmd_sample(char *args[])
 {
     uint8_t buf[MPU6500_SAMPLE_LEN];
+    imu_values_t values;
     (void)args;
 
     mpu6500_read_burst(MPU6500_REG_ACCEL_XOUT_H, buf, MPU6500_SAMPLE_LEN);
+    decode(buf, &values);
 
     print_bytes(uart_putc, buf, MPU6500_SAMPLE_LEN, MPU6500_SAMPLE_LEN);
-    print_accel(&buf[0]);
-    print_gyro(&buf[8]);                    /* bytes 6-7 are the temperature */
-}
-
-/* ---------- watching ---------- */
-
-/* "X ..  Y ..  Z .." from the six bytes of one sensor: accel in mg, gyro in
-   deg/s. */
-static void print_accel_short(const uint8_t *p)
-{
-    static const char axis[] = "XYZ";
-
-    for (uint32_t i = 0u; i < 3u; i++) {
-        uart_putc(' ');
-        uart_putc(axis[i]);
-        uart_putc(' ');
-        print_signed(join(&p[2u * i]) * 1000 / ACCEL_PER_G);
-    }
-}
-
-static void print_gyro_short(const uint8_t *p)
-{
-    static const char axis[] = "XYZ";
-
-    for (uint32_t i = 0u; i < 3u; i++) {
-        uart_putc(' ');
-        uart_putc(axis[i]);
-        uart_putc(' ');
-        print_tenths(join(&p[2u * i]) * 10 / GYRO_PER_DPS);
-    }
+    print_long(&values);
 }
 
 static void cmd_watch(char *args[])
 {
     uint8_t buf[MPU6500_SAMPLE_LEN];
+    imu_values_t values;
     (void)args;
 
     uart_puts("any key stops\r\n");
     while (uart_rx_empty()) {
         mpu6500_read_burst(MPU6500_REG_ACCEL_XOUT_H, buf, MPU6500_SAMPLE_LEN);
-
-        uart_puts("accel mg");
-        print_accel_short(&buf[0]);
-        uart_puts("   |   gyro deg/s");
-        print_gyro_short(&buf[8]);
-        uart_puts("\r\n");
-
+        decode(buf, &values);
+        print_short(&values);
         delay_ms(WATCH_PAUSE_MS);
     }
     (void)uart_rx_pop();                    /* the key that stopped it */
