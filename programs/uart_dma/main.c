@@ -1,6 +1,7 @@
 #include "stm32f4xx.h"
 #include "clock.h"
 #include "cli.h"
+#include "cycles.h"
 #include "delay.h"
 #include "dma.h"
 #include "fmt.h"
@@ -16,7 +17,11 @@
  * Pins: datasheet table 11 (AF7), UM1724 table 19.
  *
  *   listen <word>    send a word, show which interrupts fired, then read and
- *                    print the new bytes
+ *                    print the new bytes. Sent by the CPU, byte by byte
+ *   burst <word>     the same word sent by DMA; the CPU reads what arrives while
+ *                    it is still being sent, and times the two "complete" flags
+ *   flood <word>     a DMA send with interrupts off until it has all arrived:
+ *                    shows what g_write and the reader can no longer see
  *
  * Receive path, with no code in it:
  *
@@ -28,7 +33,7 @@
  *
  * Two counters of bytes since the start, each with one writer:
  *   g_write   the interrupts. Bytes DMA has stored, as far as they know.
- *   g_read    main(). Bytes it has printed.
+ *   g_read    main(). Bytes it has read, or skipped because they were lost.
  * A counter's slot is counter % RX_LEN.
  *
  * Three events say WHEN to look: DMA half transfer, DMA transfer complete and
@@ -36,7 +41,16 @@
  * RULE: g_write must be updated before DMA moves a whole lap (RX_LEN bytes), or
  * the lap is invisible. Half and full give two looks per lap.
  *
- * Sending is still polled.
+ * Transmit path of `burst`:
+ *
+ *   g_tx_buf --> DMA2 stream 7, channel 4 --> USART1 --> TX pin
+ *                (once, not circular)
+ *
+ * g_tx_buf belongs to DMA from the start of a burst until the transfer is
+ * complete; nobody may change it in between. Two different "complete" flags
+ * (RM0390 p.809):
+ *   DMA TCIF7    DMA has written the last byte into USART1->DR
+ *   USART TC     the last frame has left the pin
  */
 
 /* ---------- constants ---------- */
@@ -46,13 +60,20 @@
 #define RX_LEN              16u         /* small on purpose: it wraps while you watch */
 #define SETTLE_US           200u        /* two frames or so: time for the idle line to be seen */
 #define RX_IRQ_PRIORITY     1u          /* the same for both: neither interrupts the other */
-#define LOG_LEN             8u          /* events kept for printing */
+#define LOG_LEN             12u         /* events kept for printing */
+#define TX_LEN              64u         /* room for the longest word the CLI accepts */
+#define TX_TIMEOUT_US       20000u      /* TX_LEN bytes take under 6 ms */
 
 /* channel 4, peripheral to memory, bytes on both sides, memory up, circular */
 #define RX_STREAM_CONFIG    ((4u << DMA_SxCR_CHSEL_Pos) | DMA_SxCR_MINC | DMA_SxCR_CIRC | \
                              DMA_SxCR_HTIE | DMA_SxCR_TCIE)
 #define RX_STREAM_FLAGS     (DMA_LIFCR_CTCIF2 | DMA_LIFCR_CHTIF2 | DMA_LIFCR_CTEIF2 | \
                              DMA_LIFCR_CDMEIF2 | DMA_LIFCR_CFEIF2)
+
+/* channel 4, memory to peripheral, bytes on both sides, memory up, one pass */
+#define TX_STREAM_CONFIG    ((4u << DMA_SxCR_CHSEL_Pos) | DMA_SxCR_DIR_0 | DMA_SxCR_MINC)
+#define TX_STREAM_FLAGS     (DMA_HIFCR_CTCIF7 | DMA_HIFCR_CHTIF7 | DMA_HIFCR_CTEIF7 | \
+                             DMA_HIFCR_CDMEIF7 | DMA_HIFCR_CFEIF7)
 
 /* ---------- shared with the interrupts ---------- */
 
@@ -63,6 +84,7 @@ typedef struct {
 } rx_event_t;
 
 static volatile uint8_t g_rx_buf[RX_LEN];   /* written by DMA only */
+static uint8_t g_tx_buf[TX_LEN];            /* read by DMA during a burst */
 static volatile uint32_t g_write;           /* written by the two handlers only */
 static volatile rx_event_t g_log[LOG_LEN];  /* written by the two handlers */
 static volatile uint32_t g_events;          /* reset by main() while the line is quiet */
@@ -197,7 +219,84 @@ static uint32_t link_send(const char *text)
     return n;
 }
 
-/* ---------- commands ---------- */
+/* ---------- sending (DMA) ---------- */
+
+/* Copies the word into g_tx_buf and returns its length. */
+static uint32_t tx_load(const char *text)
+{
+    uint32_t n = 0u;
+
+    while (n < TX_LEN && text[n] != '\0') {
+        g_tx_buf[n] = (uint8_t)text[n];
+        n++;
+    }
+    return n;
+}
+
+/* Starts sending len bytes of g_tx_buf and returns at once. The old TC is
+   cleared before the stream starts, or it would say "all sent" immediately
+   (RM0390 p.809). TC clears by writing 0; the 1s leave other flags alone. */
+static void tx_dma_start(uint32_t len)
+{
+    dma_stream_stop(DMA2_Stream7);
+    DMA2->HIFCR = TX_STREAM_FLAGS;
+    DMA2_Stream7->PAR = (uint32_t)&USART1->DR;
+    DMA2_Stream7->M0AR = (uint32_t)g_tx_buf;
+    DMA2_Stream7->NDTR = len;
+    DMA2_Stream7->FCR = 0u;                 /* direct mode */
+    DMA2_Stream7->CR = TX_STREAM_CONFIG;
+
+    USART1->SR = ~USART_SR_TC;
+    USART1->CR3 |= USART_CR3_DMAT;
+    __DMB();                                /* g_tx_buf is written before DMA may read it */
+    DMA2_Stream7->CR = TX_STREAM_CONFIG | DMA_SxCR_EN;
+}
+
+/* ---------- reading ---------- */
+
+/* Prints every byte from g_read up to g_write. More than RX_LEN unread means
+   DMA has written over some of them: skip to the present. */
+static void read_new_bytes(void)
+{
+    uint32_t write = g_write;               /* one copy: it may move while we print */
+
+    cli_print_num("read ", g_read);
+    cli_print_num(" -> ", write);
+
+    if (write - g_read > RX_LEN) {
+        cli_print_num("   LOST: unread ", write - g_read);
+        uart_puts(", more than the buffer holds\r\n");
+        g_read = write;
+        return;
+    }
+
+    uart_puts("   new |");
+    while (g_read != write) {
+        uart_putc((char)g_rx_buf[g_read % RX_LEN]);
+        g_read++;
+    }
+    uart_puts("|\r\n");
+}
+
+/* Moves unread bytes into out[], without printing. Returns 0 if some were
+   overwritten before they could be read. */
+static int collect_new_bytes(char *out, uint32_t *count, uint32_t max)
+{
+    uint32_t write = g_write;
+
+    if (write - g_read > RX_LEN) {
+        g_read = write;
+        return 0;
+    }
+    while (g_read != write && *count < max) {
+        out[*count] = (char)g_rx_buf[g_read % RX_LEN];
+        (*count)++;
+        g_read++;
+    }
+    return 1;
+}
+
+/* ---------- printing ---------- */
 
 /* The raw buffer, slot 0 first ('.' = never written), with a mark under the
    slot DMA will write next. */
@@ -231,29 +330,7 @@ static void print_events(void)
     }
 }
 
-/* Prints every byte from g_read up to g_write. More than RX_LEN unread means
-   DMA has written over some of them: skip to the present. */
-static void read_new_bytes(void)
-{
-    uint32_t write = g_write;               /* one copy: it may move while we print */
-
-    cli_print_num("read ", g_read);
-    cli_print_num(" -> ", write);
-
-    if (write - g_read > RX_LEN) {
-        cli_print_num("   LOST: unread ", write - g_read);
-        uart_puts(", more than the buffer holds\r\n");
-        g_read = write;
-        return;
-    }
-
-    uart_puts("   new |");
-    while (g_read != write) {
-        uart_putc((char)g_rx_buf[g_read % RX_LEN]);
-        g_read++;
-    }
-    uart_puts("|\r\n");
-}
+/* ---------- commands ---------- */
 
 static void cmd_listen(char *args[])
 {
@@ -268,10 +345,105 @@ static void cmd_listen(char *args[])
     print_rx_buffer();
 }
 
+/* Only loads, flag reads and copies happen between the start and the end:
+   printing waits, so that it does not disturb the times. */
+static void cmd_burst(char *args[])
+{
+    char received[TX_LEN + 1u];
+    uint32_t count = 0u;
+    uint32_t passes = 0u;
+    uint32_t dma_done = 0u;                 /* cycles after t0; 0 = not seen yet */
+    uint32_t uart_done = 0u;
+    int lost = 0;
+
+    uint32_t per_us = clock_sysclk_hz() / 1000000u;
+    uint32_t len = tx_load(args[0]);
+
+    g_events = 0u;
+    cycles_start();
+    uint32_t t0 = cycles_now();
+    tx_dma_start(len);
+    uint32_t started = cycles_since(t0);
+
+    while (uart_done == 0u && cycles_since(t0) < TX_TIMEOUT_US * per_us) {
+        if (dma_done == 0u) {
+            if ((DMA2->HISR & DMA_HISR_TCIF7) != 0u) {
+                dma_done = cycles_since(t0);
+            }
+        } else if ((USART1->SR & USART_SR_TC) != 0u) {
+            uart_done = cycles_since(t0);
+        }
+        lost |= !collect_new_bytes(received, &count, TX_LEN);
+        passes++;                           /* each pass is CPU time DMA left free */
+    }
+    USART1->CR3 &= ~USART_CR3_DMAT;
+
+    delay_us(SETTLE_US);                    /* the tail arrives with the idle event */
+    lost |= !collect_new_bytes(received, &count, TX_LEN);
+    received[count] = '\0';
+
+    if (uart_done == 0u) {
+        uart_puts("send did not complete\r\n");
+        return;
+    }
+    cli_print_num("sent ", len);
+    cli_print_num(" bytes by DMA\r\n  start took     ", started);
+    cli_print_num(" cycles\r\n  DMA complete   at ", dma_done / per_us);
+    cli_print_num(" us\r\n  UART complete  at ", uart_done / per_us);
+    cli_print_num(" us\r\n  loop passes    ", passes);
+    uart_puts("\r\n");
+    print_events();
+    cli_print_num("received ", count);
+    uart_puts(lost != 0 ? "   LOST some" : "");
+    uart_puts("   |");
+    uart_puts(received);
+    uart_puts("|\r\n");
+}
+
+/* Both DMA streams run on with interrupts off; only the handlers wait. So
+   g_write gets one late look however many bytes went by. cycles and delay_us()
+   poll SysTick, so they work with interrupts off. Printing waits until the end:
+   the console needs its interrupt too. */
+static void cmd_flood(char *args[])
+{
+    uint32_t per_us = clock_sysclk_hz() / 1000000u;
+    uint32_t len = tx_load(args[0]);
+    uint32_t before = g_write;
+
+    g_events = 0u;
+    cycles_start();
+
+    __disable_irq();
+    uint32_t t0 = cycles_now();
+    tx_dma_start(len);
+    while ((USART1->SR & USART_SR_TC) == 0u &&
+           cycles_since(t0) < TX_TIMEOUT_US * per_us) {
+    }
+    USART1->CR3 &= ~USART_CR3_DMAT;
+    delay_us(SETTLE_US);                    /* the last byte lands, the line goes idle */
+    uint32_t waiting = DMA2->LISR;          /* read before the handler clears them */
+    __enable_irq();
+    __ISB();                                /* the waiting handlers run here */
+
+    cli_print_num("sent ", len);
+    uart_puts(" bytes with interrupts off\r\n  waiting at the end:");
+    uart_puts((waiting & DMA_LISR_HTIF2) != 0u ? "  HT yes" : "  HT no");
+    uart_puts((waiting & DMA_LISR_TCIF2) != 0u ? "  TC yes" : "  TC no");
+    uart_puts("\r\n");
+    print_events();
+    cli_print_num("g_write counted ", g_write - before);
+    cli_print_num(" of ", len);
+    uart_puts("\r\n");
+    read_new_bytes();
+    print_rx_buffer();
+}
+
 /* ---------- main ---------- */
 
 static const cli_cmd_t g_commands[] = {
     { "listen", 1u, "listen <word>", cmd_listen },
+    { "burst",  1u, "burst <word>",  cmd_burst },
+    { "flood",  1u, "flood <word>",  cmd_flood },
 };
 
 int main(void)

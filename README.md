@@ -27,6 +27,7 @@ build/         generated output, mirrors programs/ and examples/, gitignored
 make blink            # programs/blink -> build/blink/blink.elf/.bin/.lst/.map
 make flash            # build blink and program it via ST-LINK (default: blink)
 make flash PROGRAM=button   # build+flash another program
+make flash PROGRAM=button OPT=0  # no optimisation, for debugging (default OPT=2)
 ```
 
 Flash command used:

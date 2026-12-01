@@ -20,8 +20,11 @@ OBJDUMP := arm-none-eabi-objdump
 
 CPUFLAGS := -mcpu=cortex-m4 -mthumb -mfloat-abi=soft
 CMSIS_DIR := cmsis
+# Optimisation level for the board programs. Every build recompiles every file,
+# so switching needs no clean: make flash PROGRAM=uart_dma OPT=0 (to debug)
+OPT ?= 2
 CFLAGS := $(CPUFLAGS) -ffreestanding -fno-builtin -ffunction-sections -fdata-sections \
-           -Wall -Wextra -g -O0 -DSTM32F446xx -I$(CMSIS_DIR) -Ilib/core -Ilib/devices
+           -Wall -Wextra -g -O$(OPT) -DSTM32F446xx -I$(CMSIS_DIR) -Ilib/core -Ilib/devices
 ASMFLAGS := $(CPUFLAGS) -ffreestanding -fno-builtin -Wall -Wextra
 OPTS := 0 1 2
 LDFLAGS := $(CPUFLAGS) -T linker.ld -nostdlib -Wl,--gc-sections
@@ -52,7 +55,7 @@ program:
 	$(CC) $(LDFLAGS) -Wl,-Map=$(BUILD)/$(P)/$(P).map \
 		$$objs $(BUILD)/$(P)/startup.o \
 		-o $(BUILD)/$(P)/$(P).elf
-	@printf '  BIN     %s\n' "$(P).bin"
+	@printf '  BIN     %s\n' "$(P).bin  (-O$(OPT))"
 	@$(OBJCOPY) -O binary $(BUILD)/$(P)/$(P).elf $(BUILD)/$(P)/$(P).bin
 	@printf '  LST     %s\n' "$(P).lst"
 	@$(OBJDUMP) -d -S $(BUILD)/$(P)/$(P).elf > $(BUILD)/$(P)/$(P).lst

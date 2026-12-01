@@ -25,7 +25,11 @@
  * PM0214), so one reading is one cycle. It wraps after 16.7M cycles: far more
  * than any copy here. The cost of the timer reads is measured and subtracted.
  *
- * The CPU loop is compiled with the Makefile's -O0, so it is the slow case.
+ * The CPU loop's speed depends on the optimisation level (Makefile OPT, default
+ * 2). Compare numbers only with the level named: OPT=0 gives the slow loop of the
+ * 2026-11-23 results. C does not promise that a plain buffer copy stays between
+ * the two volatile timer reads: after changing this code or the compiler, check
+ * the listing.
  * Both buffers sit in SRAM1: the stream reads through its peripheral port and
  * writes through its memory port, and the two take turns at SRAM1
  * (RM0390 p.54-55).
@@ -104,6 +108,7 @@ static int dma_copy(uint32_t *dst, const uint32_t *src, uint32_t n, uint32_t *se
     s->NDTR = n;
     s->FCR = DMA_SxFCR_DMDIS | DMA_SxFCR_FTH;   /* direct mode off, drain at a full FIFO (p.230) */
     s->CR = S0_CONFIG;
+    __DMB();                                    /* both buffers are written before DMA starts */
     s->CR = S0_CONFIG | DMA_SxCR_EN;
     *setup = cycles_since(t0);
 
@@ -113,6 +118,7 @@ static int dma_copy(uint32_t *dst, const uint32_t *src, uint32_t n, uint32_t *se
             return COPY_STREAM_ERR;
         }
         if ((flags & DMA_LISR_TCIF0) != 0u) {
+            __DMB();                            /* dst is read only after DMA is seen complete */
             return COPY_OK;
         }
     }

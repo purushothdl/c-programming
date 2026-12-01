@@ -12,6 +12,7 @@
   - `make flash PROGRAM=<name>` builds and flashes over SWD.
   - `make example NAME=<name>` emits assembly for `examples/<name>.c` at -O0/1/2.
   - Compile flags: `-mcpu=cortex-m4 -mthumb -mfloat-abi=soft -ffreestanding -DSTM32F446xx -Icmsis`.
+  - Board programs build at `-O2` by default; `OPT=0` for debugging. Every build recompiles everything. Measurements recorded up to 2026-12-01 were taken at `-O0`; name the level with any new number.
 
 ## Reference manuals (PDF)
 
