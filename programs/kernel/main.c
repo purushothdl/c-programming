@@ -1,17 +1,18 @@
 #include "stm32f4xx.h"
 
 /*
- * Two-task kernel, step 2: PendSV swaps task A and task B when asked.
+ * Two-task kernel, step 3: SysTick forces a swap between task A and task B.
  *
  * Contract: two tasks run in Thread mode, each on its own stack through PSP.
- * main() and SVC_Handler run on MSP. Tasks give up the CPU by calling yield(),
- * which only sets the PendSV pending bit. PendSV, at the lowest interrupt
- * priority, does the actual swap once nothing more urgent is running. There is
- * no timer yet, so a task that never calls yield() keeps the CPU forever.
+ * main() and SVC_Handler run on MSP. Tasks never give up the CPU themselves.
+ * SysTick fires every 1 ms; every SLICE_TICKS ticks its handler picks the other
+ * task and sets the PendSV pending bit. PendSV does the actual swap. SysTick
+ * and PendSV both run at the lowest interrupt priority, so neither can
+ * interrupt the other and the swap is never cut in half.
  *
- * Shared state: current_task and next_task are written by yield() (Thread
- * mode) and by PendSV. They cannot clash here: PendSV only runs after yield()
- * has finished writing, and tasks run one at a time.
+ * Shared state: current_task and next_task are written by SysTick_Handler and
+ * PendSV_Handler only. Same priority, so they never run at the same time.
+ * Tasks do not touch them.
  *
  * What a task's stack holds while the task is NOT running:
  *
@@ -28,7 +29,8 @@
  * A brand-new task gets the same picture by hand, so the first swap into it
  * looks exactly like resuming a task that was swapped out before.
  *
- * Clock: reset default HSI 16 MHz (clock_init() is not called).
+ * Clock: reset default HSI 16 MHz (clock_init() is not called), so
+ * SysTick_Config(16000) gives a 1 ms tick.
  */
 
 /* ---- Cortex-M4 facts (PM0214) ---------------------------------------- */
@@ -48,8 +50,16 @@ enum { F_R0, F_R1, F_R2, F_R3, F_R12, F_LR, F_PC, F_XPSR };
 #define EXC_RETURN_THREAD_PSP_STR "0xFFFFFFFD"
 
 /* PendSV must be the lowest priority. The F446 implements 4 priority bits
-   (__NVIC_PRIO_BITS), so 15 is the lowest. SHPR3.PRI_14, PM0214 p.234. */
+   (__NVIC_PRIO_BITS), so 15 is the lowest. SHPR3.PRI_14, PM0214 p.234.
+   SysTick_Config() puts SysTick at the same lowest priority. */
 #define PENDSV_PRIORITY ((1u << __NVIC_PRIO_BITS) - 1u)
+
+/* SysTick: 16 MHz / 16000 = 1 kHz. SysTick_Config() writes STK_LOAD = N-1,
+   selects the processor clock and enables the counter and its interrupt
+   (PM0214 4.5.1, 4.5.2). */
+#define SYSTICK_RELOAD_CYCLES 16000u
+#define SLICE_TICKS           500u     /* 500 ms per task turn */
+#define TASK_DELAY_COUNT      10000u   /* about 4 ms: 6 cycles per count (estimated) at 16 MHz */
 
 /* ---- Task bookkeeping ------------------------------------------------- */
 
@@ -94,18 +104,6 @@ static void led_init(void)
 
 /* ---- The kernel ------------------------------------------------------- */
 
-/* Ask for a swap to the other task. This only records the choice and sets the
-   pending bit (PM0214 p.226, ICSR.PENDSVSET). The swap itself happens in
-   PendSV_Handler. DSB+ISB make the pend take effect before yield() returns,
-   so the caller does not run on past the point where it asked to stop. */
-static void yield(void)
-{
-    next_task = (current_task == &task_a) ? &task_b : &task_a;
-    SCB->ICSR = SCB_ICSR_PENDSVSET_Msk;
-    __DSB();
-    __ISB();
-}
-
 /* Build the stack of a task that has never run: the hardware frame at the
    top, and below it the R4-R11 block PendSV will pop on the first swap in.
    Registers hold recognisable values so the debugger shows the pops worked. */
@@ -138,6 +136,7 @@ static void kernel_start(task_t *first)
     current_task = first;
     next_task = first;
     __set_PSP((uint32_t)(first->sp + SW_REG_WORDS));
+    SysTick_Config(SYSTICK_RELOAD_CYCLES);   /* first tick is SLICE_TICKS away */
     __asm volatile ("svc 0");
 }
 
@@ -150,6 +149,20 @@ __attribute__((naked)) void SVC_Handler(void)
     __asm volatile (
         "ldr lr, =" EXC_RETURN_THREAD_PSP_STR "\n"
         "bx  lr \n");
+}
+
+/* The scheduler for now: count ticks, and when the slice is over choose the
+   other task and ask for a swap. PENDSVSET only requests it (PM0214 p.226);
+   PendSV runs as soon as this handler returns, since it has the same priority. */
+void SysTick_Handler(void)
+{
+    static uint32_t ticks;
+
+    if (++ticks >= SLICE_TICKS) {
+        ticks = 0u;
+        next_task = (current_task == &task_a) ? &task_b : &task_a;
+        SCB->ICSR = SCB_ICSR_PENDSVSET_Msk;
+    }
 }
 
 /* PendSV_Handler: the context switch. Naked and pure assembly: it uses only
@@ -180,14 +193,18 @@ __attribute__((naked)) void PendSV_Handler(void)
 
 /* ---- The tasks -------------------------------------------------------- */
 
-/* A turns the LED on for a short while; B turns it off for a longer while. If
-   both really run, the LED blinks with a short on-time and a long off-time. */
+/* A writes "LED on" and B writes "LED off", over and over, with a short
+   delay() between writes. Neither ever yields. The LED changes at the first
+   write after a swap, so the delay must be much shorter than the slice (about
+   4 ms against 500 ms): then the LED is on for one slice and off for the next.
+   A long delay would make the edge land up to one delay late, and the blink
+   uneven. delay() counts instructions, not time, and cannot be replaced by
+   delay_ms() here: that one takes over SysTick, which the kernel owns. */
 static void entry_a(void)
 {
     for (;;) {
         GPIOA->BSRR = GPIO_BSRR_BS5;
-        delay(400000u);
-        yield();
+        delay(TASK_DELAY_COUNT);
     }
 }
 
@@ -195,8 +212,7 @@ static void entry_b(void)
 {
     for (;;) {
         GPIOA->BSRR = GPIO_BSRR_BR5;
-        delay(1600000u);
-        yield();
+        delay(TASK_DELAY_COUNT);
     }
 }
 
