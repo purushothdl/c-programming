@@ -10,7 +10,7 @@ before wiring, and read the part's datasheet (save it in `~/Books/Hardware-and-S
 |------|-------|
 | NUCLEO-F446RE | main board, 3.3 V logic |
 | Arduino Uno | 5 V logic. A known-good board for testing modules (see the risk note below) |
-| Logic analyser, 8 channel, cheap clone | probably a 24 MHz Saleae-style clone (guess); works with sigrok/PulseView (guess). Fast enough for SPI at 351 kHz |
+| Logic analyser, 8 channel, cheap clone | probably a 24 MHz Saleae-style clone (guess). **PulseView did not work on the Mac (reported 2026-12-02); a browser-based web tool does.** With it, the UART start, data and stop bits were verified and several events were captured. Fast enough for SPI at 351 kHz |
 | Multimeter | |
 | Resistors, capacitors, MOSFETs, BJTs, small box of ICs (gates, decoders, op-amps) | contains a 74HC595N (used, see below); check for 74HC165 |
 

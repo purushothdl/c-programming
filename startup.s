@@ -22,10 +22,10 @@
 .word Default_Handler        /* 0x20  reserved               */
 .word Default_Handler        /* 0x24  reserved               */
 .word Default_Handler        /* 0x28  reserved               */
-.word Default_Handler        /* 0x2C  SVCall                 */
+.word SVC_Handler            /* 0x2C  SVCall                 */
 .word Default_Handler        /* 0x30  DebugMonitor           */
 .word Default_Handler        /* 0x34  reserved               */
-.word Default_Handler        /* 0x38  PendSV                 */
+.word PendSV_Handler         /* 0x38  PendSV                 */
 .word SysTick_Handler        /* 0x3C  SysTick (exception 15) */
 
 /* Peripheral IRQs: exception number = IRQ + 16, so IRQ n lives at 0x40 + 4n. */
@@ -96,6 +96,14 @@ Default_Handler:
    default is used so every program links. */
 .weak SysTick_Handler
 .thumb_set SysTick_Handler, Default_Handler
+
+/* SVCall (exception 11): the kernel program uses it to start its first task. */
+.weak SVC_Handler
+.thumb_set SVC_Handler, Default_Handler
+
+/* PendSV (exception 14): the kernel program swaps tasks here. */
+.weak PendSV_Handler
+.thumb_set PendSV_Handler, Default_Handler
 
 /* Same weak-default trick for EXTI15_10 (IRQ 40) and USART2 (IRQ 38). */
 .weak EXTI15_10_IRQHandler
