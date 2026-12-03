@@ -4,23 +4,34 @@
 #include <stdint.h>
 
 /*
- * Two-task kernel: tasks run on their own stacks and are swapped by PendSV,
- * which SysTick requests every SLICE_TICKS ms. See kernel.c for the mechanism.
+ * A small preemptive kernel. Tasks run on their own stacks; the kernel swaps
+ * them on every 1 ms tick, and a task can sleep with kernel_delay().
  *
- * Contract: call kernel_task_create() once for each task, then kernel_start().
- * kernel_start() never returns: main() and its stack are abandoned. A task
- * function must never return either. The kernel owns SysTick, PendSV and SVC,
- * so a program that links it cannot use them for anything else (and must not
- * call delay_ms()/delay_us(), which take over SysTick).
+ * Contract: call kernel_task_create() once per task (the first one created
+ * runs first), then kernel_start(), which never returns: main() and its stack
+ * are abandoned. A task function must never return. The kernel adds its own
+ * idle task, which sleeps in WFI whenever no task is ready.
+ *
+ * The kernel owns SysTick, PendSV and SVC, so a program that links it must not
+ * use them, nor call delay_ms()/delay_us(), which take over SysTick.
  */
 
-enum { TASK_A, TASK_B, TASK_COUNT };
+#define KERNEL_MAX_TASKS 4u            /* application tasks, idle not counted */
 
-/* Build the stack of task `id` so that its first run starts at entry(). */
-void kernel_task_create(unsigned id, void (*entry)(void));
+/* Add a task. Stops forever if there is no room (a setup mistake). */
+void kernel_task_create(void (*entry)(void));
 
-/* Start the scheduler and run task `first`. Does not return. */
-void kernel_start(unsigned first);
+/* Start the scheduler and run the first task. Does not return. */
+void kernel_start(void);
+
+/* Sleep the calling task. Wakes on the n-th tick from now, so the real time
+   is between n-1 and n ms (the current tick is already part way through).
+   Never call it from an interrupt, from the idle task or inside a critical
+   section. */
+void kernel_delay(uint32_t ms);
+
+/* Ticks (ms) since kernel_start(). Wraps after about 49 days. */
+uint32_t kernel_ticks(void);
 
 /*
  * Critical section: while inside, no task swap can happen, so shared data can

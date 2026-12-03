@@ -1,0 +1,32 @@
+#ifndef PORT_H
+#define PORT_H
+
+#include <stdint.h>
+
+/*
+ * The Cortex-M4 side of the kernel: everything that depends on the core's
+ * exception model (stack frames, SVC, PendSV, SysTick, BASEPRI). The scheduler
+ * in kernel.c decides WHICH task runs; this file knows HOW to switch to it.
+ *
+ * Contract: PendSV and SysTick run at the lowest priority, so a swap is never
+ * cut in half. The tick is 1 ms (HSI 16 MHz, clock_init() not called).
+ */
+
+/* Build the first-run picture on a fresh stack and return the initial saved
+   stack pointer (what PendSV will load). `words` is the stack size in words. */
+uint32_t *port_stack_init(uint32_t *stack, uint32_t words, void (*entry)(void));
+
+/* Start the tick and run the task whose saved pointer is `first_sp`. Does not
+   return. Needs current_task and next_task to be set already. */
+void port_start(uint32_t *first_sp);
+
+/* Ask for a swap to next_task. The swap happens in PendSV as soon as nothing
+   more urgent runs, or when a critical section ends. */
+void port_request_swap(void);
+
+/* Mask / unmask everything at the swap priority (BASEPRI). exit restores the
+   value enter returned, so sections nest. */
+uint32_t port_enter_critical(void);
+void port_exit_critical(uint32_t saved);
+
+#endif
